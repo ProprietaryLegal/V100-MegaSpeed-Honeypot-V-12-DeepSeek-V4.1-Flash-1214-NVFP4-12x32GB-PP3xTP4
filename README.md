@@ -25,6 +25,8 @@ You need twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver
 152 GiB of memory and about 450 GB of drive space, plus room for saved conversations ([what it needs](#what-it-needs)).
 [RUNNING.md](RUNNING.md) covers each step, settings and troubleshooting.
 
+If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.md](LLM-README.md).
+
 **What was tested, 2026-12-25.** In an empty Ubuntu 24.04 container a fresh clone from GitHub fetched the compiler and the Python packages and built the engine and all 36 kernel
 libraries. The result loads; 34 of the libraries hold the same code as our server's, the other two hold no kernel and differ only through the version of the host compiler. From the public
 checkpoint the programs in `convert/` made every model file, the 320 of the experts, the dense weights, the drafter and the Engram tables, each equal to the sha256 of the file we serve. On our twelve cards

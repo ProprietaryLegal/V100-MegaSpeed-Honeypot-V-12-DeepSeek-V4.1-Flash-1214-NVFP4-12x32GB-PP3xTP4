@@ -86,6 +86,8 @@ The server can rank experts by use, for builds that keep some of them in host me
 
 ## If something goes wrong
 
+If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.md](LLM-README.md).
+
 - `build/logs/` holds the log of each build step, `build/run/server.log` the server's.
 - A start that ends with "out of memory" on a card: something else uses that card, or `CARD_LIMIT_MIB` is higher than your driver leaves free.
 - A build that was stopped goes on where it was. After a `git pull`: `scripts/stop.sh`, then `scripts/install.sh`; it builds what changed.
