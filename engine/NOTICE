@@ -57,8 +57,7 @@ Fetched by the build, not contained here: Triton v3.5.1 (`triton_kernels`; MIT: 
 CUTLASS v4.4.2, and FlashAttention-V100 commit c2eda5e6115b98c3ba4bfd181570668742eece22. A binary built from
 this source contains parts of them, so their licence texts must travel with it.
 
-Ideas used without copying code: the lifetime of the prefill scratch buffer (lxe/dsx, MIT: LICENSES/LICENSE.dsx);
-the product rule of the draft cut in vllm/v1/worker/gpu/spec_decode/dspark/cut.py (Baseten, deepseek-ultrafast).
+Ideas used without copying code: the lifetime of the prefill scratch buffer (lxe/dsx, MIT: LICENSES/LICENSE.dsx).
 vllm/models/deepseek_v41/engram_gather.py is adapted from a proposal by squibloads in 1Cat-vLLM issue #1342.
 
 vllm/multimodal/evs.py and vllm/model_executor/models/radio.py carry, below vLLM's Apache-2.0 line, an older
