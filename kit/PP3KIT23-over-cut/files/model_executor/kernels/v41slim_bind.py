@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import ctypes as ct
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import cache
 from pathlib import Path
 
 import torch
 from torch import Tensor
 
+from vllm import envs
 from vllm.logger import init_logger
 
 logger = init_logger(__name__)
@@ -34,9 +35,20 @@ def _library() -> ct.CDLL:
     return load(path)
 
 
+def _dense(kind: int) -> Callable[..., int]:
+    """The library's entry; with VLLM_V41_LEAN6 the leaner one's for the four Q5_K launches."""
+    if kind == QKV or not envs.VLLM_V41_LEAN6:
+        return _library().slim_dense
+    from vllm.model_executor.kernels import v41lean6_bind
+
+    return v41lean6_bind.library().lean_dense
+
+
 @cache
 def _witness(kind: int) -> None:
     logger.info("%s=1 captured on SM70: %s", "VLLM_V41_SLIM_EXPERTS6" if kind == UP else "VLLM_V41_SLIM6", NAMES[kind])
+    if kind != QKV and envs.VLLM_V41_LEAN6:
+        logger.info("VLLM_V41_LEAN6=1 captured on SM70: %s", NAMES[kind])
 
 
 def _launch(kind: int, x: Tensor, width: int, planes: Sequence[Sequence[Tensor | None]], sizes: Sequence[int], outs: Sequence[tuple[Tensor, int]]) -> None:
@@ -57,7 +69,7 @@ def _launch(kind: int, x: Tensor, width: int, planes: Sequence[Sequence[Tensor |
         places.append(at(scale, (n // 8,), torch.uint8))
     out = [at(y, (6, wide), torch.float16) for y, wide in outs] + [None]
     with torch.cuda.device(dev):
-        rc = _library().slim_dense(
+        rc = _dense(kind)(
             kind, at(x, (6, width), torch.float16), (ct.c_void_p * 6)(*places), out[0], out[1], torch.cuda.current_stream().cuda_stream
         )
         if rc:

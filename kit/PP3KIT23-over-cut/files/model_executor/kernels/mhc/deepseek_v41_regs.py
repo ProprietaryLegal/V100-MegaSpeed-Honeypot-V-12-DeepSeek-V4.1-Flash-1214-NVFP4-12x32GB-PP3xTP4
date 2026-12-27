@@ -99,10 +99,10 @@ def register_transition(
     _expand_norm(out, residual, y, post, comb, collapse_pre, norm_weight, norm_eps)
     if fn is not None:
         if _HC_PREFILL_PROJECT and (MIN_ROWS <= rows <= 64 or 1024 <= rows <= 4096):
-            from vllm.model_executor.kernels import v41k23
+            from vllm.model_executor.kernels import v41astra
 
-            v41k23.load()
-            torch.ops.v41k23.hc_project(residual, fn, dots, squares)
+            v41astra.load()
+            torch.ops.v41astra.hc_project(residual, fn, dots, squares)
         else:
             _coefficient_partials(residual, fn, dots, squares)
         if (
@@ -110,10 +110,10 @@ def register_transition(
             and MIN_ROWS <= rows <= 4096
             and (norm_eps, hc_eps, iters) == (1e-20, 1e-6, 20)
         ):
-            from vllm.model_executor.kernels import v41k23
+            from vllm.model_executor.kernels import v41astra
 
-            v41k23.load()
-            torch.ops.v41k23.hc_mix(
+            v41astra.load()
+            torch.ops.v41astra.hc_mix(
                 dots, squares, scale, base, pre, next_post, next_comb
             )
         else:

@@ -84,6 +84,7 @@ from vllm.v1.serial_utils import MsgpackDecoder, MsgpackEncoder
 from vllm.v1.structured_output import StructuredOutputManager
 from vllm.v1.token_i32 import ChainCache
 from vllm.v1.token_i32 import enabled as token_i32_enabled
+from vllm.v1.token_i32 import once as token_ids_once
 from vllm.v1.utils import IterationDetails, compute_iteration_details
 from vllm.version import __version__ as VLLM_VERSION
 
@@ -477,14 +478,18 @@ class EngineCore:
 
     @instrument(span_name="Prepare model")
     def v41_store_admin(self, action: str, key: str | None) -> dict:
-        """VLLM_V41_STORE admin (item 5 M8): the API's /v41/store routes."""
+        """VLLM_V41_STORE admin: the API's /v41/store routes."""
         return self.scheduler.v41_store_admin(action, key)
+
+    def v41_twice_admin(self, action: str) -> dict:
+        """VLLM_V41_TWICE: the API's /v41/think-twice route."""
+        return self.scheduler.v41_twice_admin(action)
 
     def _v41_store_boot(self, kv_cache_config) -> None:
         """VLLM_V41_STORE, before the scheduler is built (imports nothing off):
         the workers' nvfp4_8r tier digests for the fingerprint; then the boot
         scan and the pinned RAM plan, made once, and every worker loading its
-        pieces of the planned pinned entries (item 5), before ready."""
+        pieces of the planned pinned entries, before ready."""
         from vllm.v1.core.sched.v41_multi_seq import store_requested
 
         if not store_requested():
@@ -1465,8 +1470,10 @@ class EngineCore:
             # VLLM_V41_TOKEN_I32: the ids came as one array; a chat that comes
             # back takes over the hashes of the prompt it continues.
             chains = self._v41_chains
+            # A request whose prompt grows later (streaming input) edits its lists.
+            lists = request.resumable or not token_ids_once()
             adopted, continues = chains.adopt(
-                request.prompt_i32, request.cache_salt, chains.plain(request)
+                request.prompt_i32, request.cache_salt, chains.plain(request), lists
             )
             request.prompt_token_ids = adopted.tokens
             request.prompt_i32 = None
@@ -1769,6 +1776,13 @@ class EngineCoreProc(EngineCore):
 
         engine_core: EngineCoreProc | None = None
         signal_callback: SignalCallback | None = None
+
+        def leave_the_start(signum, frame):
+            # Once. A stop sent to the whole process group is followed by the web server's own word.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            raise SystemExit("Asked to end during the start.")
+
+        signal.signal(signal.SIGTERM, leave_the_start)
         try:
             vllm_config: VllmConfig = kwargs["vllm_config"]
             parallel_config: ParallelConfig = vllm_config.parallel_config
@@ -1836,11 +1850,16 @@ class EngineCoreProc(EngineCore):
                 logger.exception("EngineCore failed to start.")
             else:
                 logger.exception("EngineCore encountered a fatal error.")
-                engine_core._send_engine_dead()
+                try:
+                    # Before the clients hear of it: they end this process.
+                    engine_core.model_executor.end_after_error(str(e))
+                finally:
+                    engine_core._send_engine_dead()
             raise e
         finally:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            # A second word must not cut off the saves; whoever asked limits the time (SECONDS_TO_END).
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
             if signal_callback is not None:
                 signal_callback.stop()
             if engine_core is not None:

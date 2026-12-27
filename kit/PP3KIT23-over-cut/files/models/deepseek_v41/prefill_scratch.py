@@ -32,7 +32,7 @@ def reuse_attention_output(
     if output.ndim != 3 or output.shape[1] * output.shape[2] != groups * 4096:
         raise ValueError("Target prefill attention output has invalid group geometry")
     if _POST_REGISTER and output.shape[0] > 8 and groups == 2:
-        from .k23_rope import inverse_qdq
+        from .astra_rope import inverse_qdq
 
         result = inverse_qdq(
             output, positions, table, groups, inplace=True, angles=angles

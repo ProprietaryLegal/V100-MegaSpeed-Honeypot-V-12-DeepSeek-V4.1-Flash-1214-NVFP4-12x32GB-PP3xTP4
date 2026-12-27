@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""VLLM_V41_KEYS_SHARE (KCAMP1106 item S6, N3): decode attention keys shared
+"""VLLM_V41_KEYS_SHARE: decode attention keys shared
 across the layers of one indexer group.
 
 In decode (<= 8 rows) attend_paged_latents gathers, for every attention layer,

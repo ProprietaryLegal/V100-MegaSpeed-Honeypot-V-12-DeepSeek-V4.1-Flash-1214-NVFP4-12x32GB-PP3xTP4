@@ -39,7 +39,7 @@ _BLOCKS = 576 * 20
 assert _BLOCKS == 1280 * 9 == 11520
 
 RESIDENCY_KEY = "nvfp4_8r_residency"
-# VLLM_V41_STORE (item 1): this worker's loaded TierPlan.digest, recorded by
+# VLLM_V41_STORE: this worker's loaded TierPlan.digest, recorded by
 # the GGUF loader; None until a tier plan is loaded (read by the store's
 # fingerprint through the engine core, v41_store_files.worker_tier_digest).
 LOADED_DIGEST: str | None = None
@@ -87,7 +87,7 @@ PREFILL_WARM_KEY = "nvfp4_8r_prefill_warm"
 
 
 class PrefillWarm(enum.Enum):
-    """Which record of a WARM expert prefill computes with (plan 04 part B)."""
+    """Which record of a WARM expert prefill computes with."""
 
     # Its native record, staged from host RAM per chunk (the build before B).
     NATIVE_STAGED = "native_staged"

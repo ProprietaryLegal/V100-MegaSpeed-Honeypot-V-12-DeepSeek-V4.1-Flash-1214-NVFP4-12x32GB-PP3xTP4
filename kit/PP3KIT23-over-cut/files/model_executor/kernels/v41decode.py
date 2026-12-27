@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Load the six-row operators from the matching verified kit."""
+"""Load the six-row operators from the library beside this file."""
 
 import hashlib
 from functools import cache

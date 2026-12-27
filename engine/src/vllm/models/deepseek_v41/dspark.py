@@ -36,6 +36,7 @@ from vllm.model_executor.models.utils import PPMissingLayer, maybe_prefix
 
 from .attention_ops import attend_draft_latents, insert_context_slots
 from . import group_step, multi_rows
+from .block_check import build as build_block_check
 from .contract import require_one_split, validate_runtime_geometry
 from .draft_chain import DraftChain
 from .draft_chain import build as build_draft_chain
@@ -783,6 +784,8 @@ class DSparkDeepseekV41ForCausalLM(nn.Module):
     def prepare_max_coupling(self, slots: int) -> None:
         """VLLM_V41_MAX_COUPLING=1: after prepare_draft_tokens, before the coupled graph is captured."""
         if not envs.VLLM_V41_MAX_COUPLING:
+            if envs.VLLM_V41_BLOCK_CHECK:
+                raise ValueError("VLLM_V41_BLOCK_CHECK needs VLLM_V41_MAX_COUPLING=1")
             return
         from vllm.v1.spec_decode import coupled_draw
 
@@ -793,7 +796,10 @@ class DSparkDeepseekV41ForCausalLM(nn.Module):
         if _COUPLED_SHARD_CHECK:
             raise ValueError("VLLM_V41_COUPLED_SHARD_CHECK compares with picks VLLM_V41_MAX_COUPLING does not make")
         require_one_split("VLLM_V41_MAX_COUPLING", get_pp_group().world_size, get_tensor_model_parallel_world_size())
-        self.max_coupling = build_max_coupling(self._draft_tokens, slots, coupled_draw.DRAFT_TEMP_SCALE)
+        if envs.VLLM_V41_BLOCK_CHECK:
+            self.max_coupling = build_block_check(self._draft_tokens, slots, envs.VLLM_V41_BLOCK_CHECK, coupled_draw.DRAFT_TEMP_SCALE)
+        else:
+            self.max_coupling = build_max_coupling(self._draft_tokens, slots, coupled_draw.DRAFT_TEMP_SCALE)
 
     def weigh_draft_rows(self, on: bool) -> None:
         """VLLM_V41_LIVE_ROWS: whether this round's picks may mark a draft dead."""

@@ -9,6 +9,7 @@ from typing import Protocol
 import numpy as np
 import torch
 
+from vllm import envs
 from vllm.logger import init_logger
 from vllm.triton_utils import tl, triton
 from vllm.utils.platform_utils import is_uva_available
@@ -146,6 +147,14 @@ class UvaBufferPool:
         self._handed_out = buf
         return buf.uva[:n]
 
+    def holding(self, x: np.ndarray) -> torch.Tensor | None:
+        """The buffer handed out last, if it holds these very bytes already.
+        It is not retired, so nobody writes it and further kernels may read it."""
+        buf = self._handed_out
+        if buf is None or buf.np[: len(x)].tobytes() != x.tobytes():
+            return None
+        return buf.uva[: len(x)]
+
     def copy_to_gpu(
         self,
         x: torch.Tensor | np.ndarray,
@@ -171,11 +180,22 @@ class UvaBackedTensor:
 
         # Buffers for concurrency
         self.pool = UvaBufferPool(size, dtype, max_concurrency)
+        self.keep, self.kept = envs.VLLM_V41_SAME_BUFFER, False
         self.gpu = self.pool.copy_to_uva(self.np)
 
     def copy_to_uva(self, n: int | None = None) -> torch.Tensor:
+        source = self.np[:n] if n is not None else self.np
+        held = self.pool.holding(source) if self.keep else None
+        if held is not None:
+            if not self.kept:
+                self.kept = True
+                logger.info_once(
+                    "VLLM_V41_SAME_BUFFER ran: a table that did not change keeps its host buffer"
+                )
+            self.gpu = held
+            return held
         # CPU-to-CPU copy
-        self.gpu = self.pool.copy_to_uva(self.np[:n] if n is not None else self.np)
+        self.gpu = self.pool.copy_to_uva(source)
         return self.gpu
 
 

@@ -223,7 +223,7 @@ def attn_prep(q, kv, kv_weight, eps, positions, table, angles=None):
         "launch per layer.",
     )
     if _PREP_REGISTER and q.shape[1] == 16:
-        from .k23_rope import prepare_q_window
+        from .astra_rope import prepare_q_window
 
         return prepare_q_window(q, kv, kv_weight, eps, positions, table, angles)
     return _prep_launch(q, kv, kv_weight, eps, positions, table)
@@ -293,7 +293,7 @@ def attn_post(
         "FP8 QDQ in one launch per layer.",
     )
     if _POST_REGISTER and tokens <= 6 and groups == 2:
-        from .k23_rope import inverse_qdq
+        from .astra_rope import inverse_qdq
 
         return inverse_qdq(
             output, positions, table, groups, ring, values, valid, angles=angles

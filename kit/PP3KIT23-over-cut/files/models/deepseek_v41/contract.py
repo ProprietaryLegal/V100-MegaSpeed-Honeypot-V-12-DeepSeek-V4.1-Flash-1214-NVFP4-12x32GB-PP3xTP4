@@ -114,7 +114,8 @@ QUALIFIED_STARTS = ((0,), (0, 20), (0, 14, 28))
 # unless VLLM_V41_PP_DIAGNOSTIC_LAYOUT=1 is set: they are for test arms, never for serving.
 #   (0, 20, 28)  the mirror of KV source 20 only (no Engram hand-over, no commit on a middle stage)
 #   (0, 14, 20)  the Engram hand-over and the middle-stage commit only (no mirror)
-#   (0, 8, 14, 28, 36)  a test layout with two workers on some cards, not released
+#   (0, 8, 14, 28, 36)  five stages on three boards, two worker processes on a card of the first two: a long
+#                read runs layers 0-20 alone, and here they are spread over all three boards
 DIAGNOSTIC_STARTS = ((0, 20, 28), (0, 14, 20), (0, 8, 14, 28, 36))
 DIAGNOSTIC_KNOB = "VLLM_V41_PP_DIAGNOSTIC_LAYOUT"
 # The board each stage runs on, where that is not one board a stage. A board named twice carries two workers on each
@@ -161,7 +162,7 @@ def worker_seats(stages: int, tp: int) -> tuple[Seat, ...]:
 def require_one_split(switch: str, stages: int, tp: int) -> None:
     """For a switch whose launches hold their units while they wait for the other three cards.
 
-    Beside another worker's launches on the same cards such a wait can stand still for ever
+    Beside another worker's launches on the same cards such a wait can stand still for ever (seen with five stages)
     unless every launch has the same split of the on-chip memory. So: refused in such a layout without ONE_SPLIT.
     """
     import vllm.envs as envs

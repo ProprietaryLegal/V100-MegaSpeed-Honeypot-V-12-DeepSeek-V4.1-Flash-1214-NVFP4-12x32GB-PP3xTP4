@@ -14,13 +14,23 @@ these is a memory copy or a memory compare. Three pieces, all with the same resu
               chain's own cache salt, so equal tokens give equal extra keys and equal hashes.
 
 Values: 0 = off (the lists, as before); 1 = on.
+
+VLLM_V41_IDS_ONCE, on top of it: no list of a whole chat is made that nobody needs. With the arrays there, every turn still
+built five lists or tuples of all its ids, number by number, before the first launch.
+
+  FixedIds    the web server's TokenIds that nobody may change. The token cache keeps the very list it handed out, where it
+              made a tuple of it, and the next prompt's list is one copy of it instead of two; or no copy but the same list
+              grown at its end, once the request it was made for is over and only the cache still holds it;
+  RowIds      the engine core's prompt and text of a request, read from its TokenRow. It is no list on purpose: what needs a
+              true list fails there and then, and what asks for a piece of it gets one.
 """
 
 from __future__ import annotations
 
+import operator
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, NamedTuple
+from collections.abc import Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, NamedTuple, overload
 
 import msgspec
 import numpy as np
@@ -35,12 +45,19 @@ if TYPE_CHECKING:
 logger = init_logger(__name__)
 
 KNOB = "VLLM_V41_TOKEN_I32"
-CHAINS = 16  # prompts remembered: eight slots' chats and the sub-agents beside them
+ONCE = "VLLM_V41_IDS_ONCE"
+CHAINS = 16  # Space for eight chats and additional prompts
 ROOM = 4096  # numbers left free behind a prompt for its answer; a longer answer moves the row once
 
 
 def enabled() -> bool:
     return envs.VLLM_V41_TOKEN_I32
+
+
+def once() -> bool:
+    if envs.VLLM_V41_IDS_ONCE and not enabled():
+        raise ValueError(f"{ONCE}=1 needs {KNOB}=1: it leaves out the lists beside the arrays")
+    return envs.VLLM_V41_IDS_ONCE
 
 
 class TokenIds(list):
@@ -65,6 +82,45 @@ class TokenIds(list):
         return ids
 
 
+def _no_change(self, *_args, **_kwargs):
+    raise TypeError(f"{ONCE}: these ids are kept for the chat's next prompt and stay as they are; copy them first")
+
+
+class FixedIds(TokenIds):
+    """TokenIds that the token cache and its callers share."""
+
+    __slots__ = ()
+
+    append = extend = insert = pop = remove = clear = sort = reverse = _no_change
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _no_change
+
+    def __reduce__(self):
+        return FixedIds, (list(self), self.i32)
+
+    @classmethod
+    def grown(cls, head: FixedIds, end: int, tail: list[int]) -> FixedIds:
+        """head[:end] followed by tail."""
+        head_i32 = as_i32(head)
+        if not 0 <= end <= len(head):
+            raise IndexError(f"{ONCE}: {end} of {len(head)} ids")
+        ids = cls.__new__(cls)
+        list.extend(ids, head)  # one block copy; the few ids behind the cut go again
+        list.__delitem__(ids, slice(end, None))
+        list.extend(ids, tail)
+        ids.i32 = np.concatenate((head_i32[:end], np.array(tail, dtype=np.int32)))
+        return ids
+
+    def grow(self, end: int, tail: list[int]) -> FixedIds:
+        """grown(self, end, tail) in this very list, for an owner who knows that nobody else holds it: no copy of the chat."""
+        head_i32 = as_i32(self)
+        if not 0 <= end <= len(self):
+            raise IndexError(f"{ONCE}: {end} of {len(self)} ids")
+        list.__delitem__(self, slice(end, None))
+        list.extend(self, tail)
+        self.i32 = np.concatenate((head_i32[:end], np.array(tail, dtype=np.int32)))
+        return self
+
+
 def as_i32(ids: Sequence[int]) -> np.ndarray:
     """The ids as int32: the array they carry, or a new one. A TokenIds changed in length since it was made has lost its
     array's meaning and is an error, not a conversion."""
@@ -87,6 +143,19 @@ def common_len(a: np.ndarray, b: np.ndarray) -> int:
     differ = a[:n] != b[:n]
     at = int(differ.argmax())
     return at if differ[at] else n
+
+
+def common_len_by_parts(a: np.ndarray, b: np.ndarray) -> int:
+    """common_len, looking at a small piece first and at larger ones behind it: another chat's prompt differs early."""
+    n, at, size = min(len(a), len(b)), 0, 2048
+    while at < n:
+        end = min(n, at + size)
+        differ = a[at:end] != b[at:end]
+        first = int(differ.argmax())
+        if differ[first]:
+            return at + first
+        at, size = end, size * 8
+    return n
 
 
 def wire(request: EngineCoreRequest) -> EngineCoreRequest:
@@ -127,17 +196,90 @@ class TokenRow:
         return view
 
 
+class RowIds(Sequence[int]):
+    """A request's ids read from its row: the first ``end`` of them, or with None all there are when somebody asks. A piece is
+    a new list of Python numbers, as a list's piece is. Only TokenRow.extend adds to them."""
+
+    __slots__ = ("_row", "_end")
+    __hash__ = None  # type: ignore[assignment]
+
+    def __init__(self, row: TokenRow, end: int | None = None):
+        if end is not None and not 0 <= end <= len(row):
+            raise IndexError(f"{ONCE}: {end} of {len(row)} ids")
+        self._row, self._end = row, end
+
+    def view(self) -> np.ndarray:
+        return self._row.view(self._end)
+
+    def __len__(self) -> int:
+        return len(self._row) if self._end is None else self._end
+
+    @overload
+    def __getitem__(self, at: int) -> int: ...
+
+    @overload
+    def __getitem__(self, at: slice) -> list[int]: ...
+
+    def __getitem__(self, at: int | slice) -> int | list[int]:
+        if isinstance(at, slice):
+            return self.view()[at].tolist()
+        at, n = operator.index(at), len(self)
+        if not -n <= at < n:
+            raise IndexError(f"{ONCE}: id {at} of {n}")
+        return int(self._row.view(n)[at])
+
+    def __iter__(self) -> Iterator[int]:
+        at = 0
+        while at < len(self):
+            piece = self[at : at + ROOM]
+            yield from piece
+            at += len(piece)
+
+    def __reversed__(self) -> Iterator[int]:
+        at = len(self)
+        while at > 0:
+            yield from reversed(self[max(0, at - ROOM) : at])
+            at -= ROOM
+
+    def __contains__(self, item: object) -> bool:
+        return isinstance(item, (int, np.integer)) and bool((self.view() == item).any())
+
+    def index(self, item: int, start: int = 0, stop: int | None = None) -> int:
+        start, stop, _ = slice(start, stop).indices(len(self))
+        found = np.flatnonzero(self.view()[start:stop] == item)
+        if not len(found):
+            raise ValueError(f"{item} is not in these ids")
+        return start + int(found[0])
+
+    def count(self, item: int) -> int:
+        return int(np.count_nonzero(self.view() == item))
+
+    def copy(self) -> list[int]:
+        return self.view().tolist()
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, RowIds):
+            return np.array_equal(self.view(), other.view())
+        return self.copy() == other if isinstance(other, list) else NotImplemented
+
+    def __repr__(self) -> str:
+        return f"RowIds({self.copy()})"
+
+    def __reduce__(self):
+        raise TypeError(f"{ONCE}: a request's ids leave the engine core as an array (TokenRow.view), not as this")
+
+
 class _Chain(NamedTuple):
     salt: str | None
     ids: np.ndarray
-    tokens: list[int]
+    tokens: Sequence[int]
     hashes: list[BlockHash]
 
 
 class Adopted(NamedTuple):
     """What a new request takes over: its ids as a list, its row, and the hashes of its first full blocks."""
 
-    tokens: list[int]
+    tokens: list[int] | RowIds
     row: TokenRow
     hashes: list[BlockHash]
 
@@ -157,13 +299,22 @@ class ChainCache:
         """Equal tokens and salt mean equal block hashes for this request."""
         return not request.mm_features and request.prompt_embeds is None and request.lora_request is None
 
-    def adopt(self, ids: np.ndarray, salt: str | None, plain: bool) -> tuple[Adopted, int | None]:
-        """The request's tokens and the hashes it may take over; the chain it continues to its end, or None."""
+    def adopt(
+        self, ids: np.ndarray, salt: str | None, plain: bool, lists: bool = True
+    ) -> tuple[Adopted, int | None]:
+        """The request's tokens and the hashes it may take over; the chain it continues to its end, or None. Without
+        ``lists`` (VLLM_V41_IDS_ONCE) the tokens are the row's own."""
+        same = common_len if lists else common_len_by_parts
         best, key = 0, None
         if plain:
             for k, chain in self._chains.items():
-                if chain.salt == salt and (n := common_len(ids, chain.ids)) > best:
+                if chain.salt == salt and (n := same(ids, chain.ids)) > best:
                     best, key = n, k
+        if not lists:
+            row = TokenRow(ids)
+            chain = None if key is None else self._chains[key]
+            hashes = [] if chain is None else chain.hashes[: best // self._block]
+            return Adopted(RowIds(row, len(ids)), row, hashes), key if chain and best == len(chain.ids) else None
         if key is None:
             return Adopted(ids.tolist(), TokenRow(ids), []), None
         chain = self._chains[key]

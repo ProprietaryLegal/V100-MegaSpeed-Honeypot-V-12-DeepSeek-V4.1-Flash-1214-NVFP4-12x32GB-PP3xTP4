@@ -108,6 +108,11 @@ class InputProcessor:
                 from vllm.v1.core.sched.v41_multi_seq import store_request
 
                 store_request(params.extra_args)
+            if params.extra_args and "think_twice" in params.extra_args:
+                # Refused if it is no yes or no, or asks for an add-on that is not there.
+                from vllm.v1.core.sched.v41_twice import check
+
+                check(params.extra_args, envs.VLLM_V41_TWICE)
 
             if params.thinking_token_budget is not None:
                 if (

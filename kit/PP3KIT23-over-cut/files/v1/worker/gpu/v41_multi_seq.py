@@ -8,15 +8,19 @@ the receive's owner first, before the next scheduled request is selected.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
 import torch
 
+from vllm import envs
 from vllm.config import replace
 from vllm.logger import init_logger
 from vllm.models.deepseek_v41 import multi_rows
+from vllm.models.deepseek_v41.think_twice_round import ThinkTwiceRounds
 from vllm.v1.core.sched.v41_multi_seq import group_size, multi_seq_decision
+from vllm.v1.core.sched.v41_twice import ROUND
 from vllm.v1.worker.gpu.cudagraph_utils import ModelCudaGraphManager
 from vllm.v1.worker.gpu.model_states.deepseek_v41 import DeepseekV41ModelState
 from vllm.v1.worker.gpu import v41_group_graphs
@@ -35,6 +39,7 @@ if TYPE_CHECKING:
     from vllm.v1.worker.gpu.input_batch import InputBatch
     from vllm.v1.core.sched.output import SchedulerOutput
     from vllm.v1.worker.gpu.model_runner import GPUModelRunner
+    from vllm.v1.worker.gpu.v41_twice_graphs import RecordedPieces
 
 logger = init_logger(__name__)
 
@@ -48,7 +53,7 @@ def single_seq_scheduler_config(
     SchedulerConfig carries max_model_len and is_encoder_decoder as InitVars:
     replace() re-runs __post_init__ and cannot read them back from the
     instance, so they come from the model config (a bare replace() raises a
-    pydantic ValidationError at engine start; a two-slot boot, 2026-11-04).
+    pydantic ValidationError at engine start).
     """
     model_config = vllm_config.model_config
     if model_config is None:
@@ -74,15 +79,30 @@ def slot_compilation_config(
     reads everything else. A shallow copy with its own size list isolates those
     assignments. deepcopy() must not be used: the config holds the live
     forward context (layers, KV and their GPU tensors), and copying it asked
-    for 14.7-16 GiB per GPU at a two-slot boot (2026-11-04T20:33Z).
+    for 14.7-16 GiB per GPU at start.
     """
     private = copy(shared)
     private.cudagraph_capture_sizes = list(sizes)
     return private
 
 
+def claim_workspace(stream: torch.cuda.Stream) -> int:
+    """Lets cuBLAS take its workspace for ``stream``, on which nothing has multiplied yet, and
+    returns by how much the card's memory grew. PyTorch asks for 8.1 MiB and would take a piece
+    of 20 for them; it takes this free one instead, the smallest that keeps its own size. The
+    workspace itself stays as large as it is: cuBLAS chooses its programs by it."""
+    device = stream.device
+    before = torch.cuda.memory_reserved(device)
+    with torch.cuda.stream(stream):
+        piece = torch.empty(10 << 20, dtype=torch.uint8, device=device)
+        del piece
+        one = torch.ones((8, 8), device=device)
+        torch.mm(one, one)
+    return torch.cuda.memory_reserved(device) - before
+
+
 class V41MultiSeqRunner:
-    # VLLM_V41_MULTI_ROWS (KCAMP1106 K1): decoding requests per forward (the
+    # VLLM_V41_MULTI_ROWS: decoding requests per forward (the
     # scheduler's group_size; 1 = one request per forward, a group runs
     # eager), this step's scheduled (request, slot) pairs and a group's plan
     # (set by plan_step, read until the next begin_step).
@@ -93,6 +113,14 @@ class V41MultiSeqRunner:
     # (v41_group_graphs.py); empty = group steps run eager.
     group_graphs: bool = False
     group_managers: dict[tuple[int, ...], v41_group_graphs.GroupGraphManager]
+    # VLLM_V41_TWICE, on the last stage only: the rounds that think twice, a graph
+    # of six rows for every slot, and whether this step is such a round. A round
+    # that is not runs today's graph and never meets any of the three.
+    rounds: ThinkTwiceRounds | None = None
+    twice_managers: list[ModelCudaGraphManager]
+    twice: bool = False
+    # The same in three stages, on boards Y and P (v41_twice_graphs.py).
+    recorder: RecordedPieces | None = None
 
     def __init__(self, runner: GPUModelRunner) -> None:
         enabled, reason = multi_seq_decision(runner.vllm_config)
@@ -111,6 +139,15 @@ class V41MultiSeqRunner:
         self.group_size = group_size(self.capacity, multi_rows.ENABLED)
         self.group_graphs = v41_group_graphs.enabled() and self.group_size > 1
         self.group_managers = {}
+        self.twice_managers = []
+        if envs.VLLM_V41_TWICE:
+            if self.group_size > 1:
+                raise ValueError("VLLM_V41_TWICE runs one request a step, not VLLM_V41_MULTI_ROWS=1")
+            # In three stages the round's layers lie on two boards: v41_twice.open_rounds.
+            if runner.is_last_pp_rank and runner.get_model().model.stage.stages != 3:
+                self.rounds = self.state.twice = ThinkTwiceRounds.load(
+                    runner.get_model().model, self.capacity, runner.input_buffers.input_ids
+                )
         self.bind(0, fresh=True)
         logger.info(
             "VLLM_V41_MULTI_SEQ=1 active (MRV2 runner): slots=%d; %s; "
@@ -195,6 +232,7 @@ class V41MultiSeqRunner:
         for request in output.finished_req_ids | (output.preempted_req_ids or set()):
             self.owners.release(request)
         self.plan = None
+        self.twice = False
         self.state.group_plan = None
         self.runner.get_model().model.v41_plan = None
         if self.group_size > 1:
@@ -216,6 +254,7 @@ class V41MultiSeqRunner:
             return
         request, slot = selected
         self.owners.claim(request, slot)
+        self.twice = self.rounds is not None and request in (output.v41_twice or ())
         fresh = any(
             new.req_id == request and new.num_computed_tokens == 0
             for new in output.scheduled_new_reqs
@@ -253,6 +292,25 @@ class V41MultiSeqRunner:
         self.runner.get_model().model.v41_plan = plan
         return plan
 
+    def twice_eager(self, rows: int) -> bool:
+        """VLLM_V41_TWICE: a round that thinks twice and has no graph of its own."""
+        return self.twice and rows != ROUND
+
+    def round_context(self, input_batch: InputBatch) -> AbstractContextManager[None]:
+        """VLLM_V41_TWICE: around every forward of a request on the last stage."""
+        if self.rounds is None:
+            return nullcontext()
+        if input_batch.num_reqs != 1:
+            raise RuntimeError(f"VLLM_V41_TWICE: {input_batch.num_reqs} requests in one forward")
+        return self.rounds.forward(
+            int(input_batch.num_computed_tokens_np[0]), int(input_batch.num_scheduled_tokens[0]), self.twice
+        )
+
+    def graph_manager(self) -> ModelCudaGraphManager:
+        """The bound slot's graphs for this step."""
+        slot = self.runner.get_model().model.v41_slots.current
+        return self.twice_managers[slot] if self.twice else self.managers[slot]
+
     def group_graph(
         self, plan: StepPlan
     ) -> tuple[v41_group_graphs.GroupGraphManager, Any] | None:
@@ -279,6 +337,11 @@ class V41MultiSeqRunner:
         runner = self.runner
         existing = runner.cudagraph_manager
         assert existing is not None
+        share = envs.VLLM_V41_SLOT_GRAPHS_SHARE
+        if share and not existing.cudagraph_mode:
+            raise ValueError(
+                "VLLM_V41_SLOT_GRAPHS_SHARE=1 needs CUDA graphs (cudagraph mode is NONE)"
+            )
         # Keep resident storage at capacity, but graph geometry at B=1. A
         # private compilation config prevents manager normalization leaking.
         for _ in range(self.capacity):
@@ -288,12 +351,38 @@ class V41MultiSeqRunner:
             manager = ModelCudaGraphManager(
                 config, runner.device, existing.cudagraph_mode, decode_query_len=1
             )
-            # Sharing a pool would let a later slot's capture reuse an earlier
-            # graph's live output/workspace addresses.
-            if existing.cudagraph_mode:
+            if share and self.managers:
+                # As one slot's graphs of 1 to 6 rows do already. A pool holds only
+                # what one replay writes and reads itself: the outputs are made
+                # outside the capture, one set a slot. Replays follow each other
+                # on the runner's stream.
+                manager.pool = self.managers[0].pool
+                manager.capture_context = self.managers[0].get_capture_context()
+            elif existing.cudagraph_mode:
+                # Sharing a pool would let a later slot's capture reuse an earlier
+                # graph's live output/workspace addresses.
                 manager.pool = torch.cuda.graph_pool_handle()
             self.managers.append(manager)
+        if share:
+            taken = claim_workspace(self.managers[0].get_capture_context().stream)
+            logger.info(
+                "VLLM_V41_SLOT_GRAPHS_SHARE=1 active: %d slots capture on one stream "
+                "into one pool; cuBLAS's workspace there took %d MiB",
+                len(self.managers), taken >> 20,
+            )
         runner.cudagraph_manager = self.managers[0]
+        if self.rounds is not None:
+            for plain in self.managers:
+                config = copy(runner.vllm_config)
+                config.scheduler_config = single_seq_scheduler_config(config)
+                config.compilation_config = slot_compilation_config(config.compilation_config, (ROUND,))
+                manager = ModelCudaGraphManager(
+                    config, runner.device, existing.cudagraph_mode, decode_query_len=1
+                )
+                # One slot never replays two graphs at once: its work space serves both.
+                manager.pool = plain.pool
+                manager.capture_context = plain.get_capture_context()
+                self.twice_managers.append(manager)
         if not self.group_graphs:
             return
         if not existing.cudagraph_mode:
@@ -332,6 +421,27 @@ class V41MultiSeqRunner:
                     use_aux_hidden_state_outputs=runner.use_aux_hidden_state_outputs,
                 )
                 torch.accelerator.synchronize()
+            for slot, manager in enumerate(self.twice_managers):
+                assert self.rounds is not None
+                self.bind(slot, fresh=True)
+                with self.rounds.arm():
+                    manager.capture(
+                        runner.model,
+                        runner.model_state,
+                        runner.input_buffers,
+                        runner.intermediate_tensors,
+                        runner.block_tables,
+                        runner.attn_groups,
+                        runner.kv_cache_config,
+                        has_lora=False,
+                        use_aux_hidden_state_outputs=runner.use_aux_hidden_state_outputs,
+                    )
+                torch.accelerator.synchronize()
+            if self.recorder is not None:
+                for slot, manager in enumerate(self.managers):
+                    self.bind(slot, fresh=True)
+                    self.recorder.record(slot, manager)
+                    torch.accelerator.synchronize()
             for manager in self.group_managers.values():
                 manager.capture_group(
                     runner.model,

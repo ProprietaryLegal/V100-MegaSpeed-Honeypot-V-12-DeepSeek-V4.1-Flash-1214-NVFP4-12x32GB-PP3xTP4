@@ -3,13 +3,19 @@
 """V4.1 text tokenizer using the checkpoint's independent prompt encoding."""
 
 import copy
+from functools import lru_cache
 
 from transformers import PreTrainedTokenizerFast
 
 from vllm import envs
-from vllm.third_party.deepseek_v41 import encoding_1214, encoding_1214_lean
+from vllm.third_party.deepseek_v41 import (
+    encoding_1214,
+    encoding_1214_kept,
+    encoding_1214_lean,
+)
 from vllm.third_party.deepseek_v41.encoding import encode_messages
 
+from .encode_pieces import PieceEncoder
 from .hf import HfTokenizer, get_cached_tokenizer
 from .protocol import TokenizerLike
 
@@ -26,6 +32,14 @@ Prompt1214 = encoding_1214._Prompt
 # VLLM_V41_FRONT_LEAN (default off): the same prompt and ids, the chat's text copied once (encoding_1214_lean.py).
 # Read once at import.
 FRONT_LEAN = envs.VLLM_V41_FRONT_LEAN
+# VLLM_V41_KEPT_CHAT (default off): a chat that goes on renders its new messages only (encoding_1214_kept.py).
+# Read once at import.
+KEPT_CHAT = envs.VLLM_V41_KEPT_CHAT
+if KEPT_CHAT and not (FRONT_LEAN and ENCODING_1214):
+    raise ValueError("VLLM_V41_KEPT_CHAT needs VLLM_V41_FRONT_LEAN and VLLM_V41_ENCODING_1214")
+# VLLM_V41_ENCODE_THREADS (default 0, off): long plain text is encoded in pieces by that many threads (encode_pieces.py).
+# Read once at import.
+ENCODE_THREADS = envs.VLLM_V41_ENCODE_THREADS
 
 _ENCODE_DEFAULTS = {"text_pair": None, "padding": False, "stride": 0, "return_tensors": None}
 
@@ -48,6 +62,17 @@ def _literal_tokenizer(backend):
     return plain, special_ids
 
 
+@lru_cache(maxsize=2)
+def _piece_encoder(plain) -> PieceEncoder:
+    return PieceEncoder(plain, ENCODE_THREADS)
+
+
+def _plain_ids(plain, text: str) -> list[int]:
+    if ENCODE_THREADS:
+        return _piece_encoder(plain).ids(text)
+    return plain.encode(text, add_special_tokens=False).ids
+
+
 def encode_1214_with_marks(prompt, tokenizer):
     """(ids, marks) of an intact 1214 prompt: the ids of encoding_1214.tokenize_prompt (same loop, same literal
     tokenizer) and, for each special span in order, the index of its control id in ids. The prefix token cache
@@ -63,7 +88,7 @@ def encode_1214_with_marks(prompt, tokenizer):
         if start < cursor or end <= start:
             raise ValueError(f"VLLM_V41_ENCODING_1214: special span ({start}, {end}) out of order at {cursor}")
         if start > cursor:
-            ids.extend(plain.encode(prompt[cursor:start], add_special_tokens=False).ids)
+            ids.extend(_plain_ids(plain, prompt[cursor:start]))
         token = prompt[start:end]
         if token not in special_ids:
             raise ValueError(f"Tokenizer does not define control token {token!r}")
@@ -71,7 +96,7 @@ def encode_1214_with_marks(prompt, tokenizer):
         ids.append(special_ids[token])
         cursor = end
     if cursor < len(prompt):
-        ids.extend(plain.encode(prompt[cursor:], add_special_tokens=False).ids)
+        ids.extend(_plain_ids(plain, prompt[cursor:]))
     return ids, marks
 
 
@@ -87,6 +112,11 @@ def _text_only(value):
         raise ValueError("V4.1 first profile does not admit image inputs")
 
 
+def _text_only_message(message):
+    _text_only(message.get("content"))
+    _text_only(message.get("content_blocks"))
+
+
 def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
     wrapped = copy.copy(tokenizer)
     added_vocab, size = tokenizer.get_added_vocab(), len(tokenizer)
@@ -97,11 +127,12 @@ def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
             # the lean encoder never changes the messages; only the list itself gets a system message below
             lean = FRONT_LEAN and ENCODING_1214
             conversation = list(conversation) if lean else copy.deepcopy(conversation)
-            for message in conversation:
-                _text_only(message.get("content"))
-                _text_only(message.get("content_blocks"))
-            if tools:
-                conversation.insert(0, {"role": "system", "tools": tools})
+            kept = KEPT_CHAT and tools and kwargs.get("drop_thinking", True)
+            if not kept:
+                for message in conversation:
+                    _text_only_message(message)
+                if tools:
+                    conversation.insert(0, {"role": "system", "tools": tools})
             thinking = kwargs.get("thinking", False) or kwargs.get(
                 "enable_thinking", False
             )
@@ -113,12 +144,17 @@ def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
             elif effort == "xhigh":
                 effort = 100
             encode = encoding_1214.encode_messages if ENCODING_1214 else encode_messages
-            prompt = (encoding_1214_lean.encode_messages if lean else encode)(
-                conversation,
-                thinking_mode="thinking" if thinking else "chat",
-                drop_thinking=kwargs.get("drop_thinking", True),
-                reasoning_effort=effort,
-            )
+            if kept:
+                prompt = encoding_1214_kept.KEPT.encode(
+                    conversation, tools, "thinking" if thinking else "chat", effort, _text_only_message
+                )
+            else:
+                prompt = (encoding_1214_lean.encode_messages if lean else encode)(
+                    conversation,
+                    thinking_mode="thinking" if thinking else "chat",
+                    drop_thinking=kwargs.get("drop_thinking", True),
+                    reasoning_effort=effort,
+                )
             if not kwargs.get("tokenize", True):
                 return prompt
             options = {

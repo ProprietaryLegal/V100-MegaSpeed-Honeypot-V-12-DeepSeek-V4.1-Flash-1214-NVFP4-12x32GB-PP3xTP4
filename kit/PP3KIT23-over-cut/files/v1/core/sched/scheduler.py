@@ -66,6 +66,8 @@ from vllm.v1.core.sched.v41_multi_seq import (
     store_requested,
 )
 from vllm.v1.core.sched.v41_store import SaveOp
+from vllm.v1.core.sched.v41_twice import KNOB as TWICE_KNOB
+from vllm.v1.core.sched.v41_twice import ThinkTwice
 from vllm.v1.engine import EngineCoreEventType, EngineCoreOutput, EngineCoreOutputs
 from vllm.v1.kv_cache_interface import KVCacheConfig, MambaSpec
 from vllm.v1.metrics.perf import ModelMetrics, PerfStats
@@ -97,6 +99,8 @@ class Scheduler(SchedulerInterface):
     _pp_keep_batch_kept_logged: bool = False
     # VLLM_V41_MULTI_SEQ (set in __init__ when the knob is on for V4.1).
     v41_multi_seq: V41SchedulerMultiSeq | None = None
+    # VLLM_V41_TWICE (set in _v41_init_multi_seq with an add-on loaded).
+    v41_twice: ThinkTwice | None = None
 
     def __init__(
         self,
@@ -282,7 +286,7 @@ class Scheduler(SchedulerInterface):
 
         self.use_eagle = False
         self.num_spec_tokens = vllm_config.num_speculative_tokens
-        # draft-checking item 2a: the DSpark cut's tables (shadow) and host
+        # The DSpark cut's tables (shadow) and host
         # wait (on); None and nothing imported with VLLM_DSPARK_CUT_MODE off.
         self.dspark_cut_stats = None
         _cut_mode = os.environ.get("VLLM_DSPARK_CUT_MODE", "off")
@@ -353,6 +357,8 @@ class Scheduler(SchedulerInterface):
             self._v41_init_multi_seq(vllm_config)
         elif envs.VLLM_V41_READ_SLICES != "0":
             raise ValueError(f"{read_slices.KNOB} needs VLLM_V41_MULTI_SEQ=1")
+        if envs.VLLM_V41_TWICE and self.v41_twice is None:
+            raise ValueError(f"{TWICE_KNOB} needs VLLM_V41_MULTI_SEQ=1 to be active")
         self.current_step = 0
         self.scheduler_reserve_full_isl = (
             self.scheduler_config.scheduler_reserve_full_isl
@@ -1420,7 +1426,9 @@ class Scheduler(SchedulerInterface):
             new_reqs_data = [
                 NewRequestData.from_request(
                     req,
-                    req_to_new_blocks[req.request_id].get_block_ids(),
+                    req_to_new_blocks[req.request_id].get_block_arrays()
+                    if envs.VLLM_V41_BLOCKS_I32
+                    else req_to_new_blocks[req.request_id].get_block_ids(),
                     req._all_token_ids,
                 )
                 for req in scheduled_new_reqs
@@ -1511,6 +1519,10 @@ class Scheduler(SchedulerInterface):
                 scheduler_output.v41_store_ops = self.v41_multi_seq.slots.take_store_ops()
             if self._v41_slices is not None:
                 self._v41_seal(scheduler_output)
+        if self.v41_twice is not None:
+            scheduler_output.v41_twice = self.v41_twice.step(
+                self.requests, num_scheduled_tokens
+            )
 
         # NOTE(Kuntai): this function is designed for multiple purposes:
         # 1. Plan the KV cache store
@@ -1752,7 +1764,7 @@ class Scheduler(SchedulerInterface):
             session.record_event(EngineCoreEventType.QUEUED)
 
     def v41_store_admin(self, action: str, key: str | None) -> dict:
-        """VLLM_V41_STORE (item 5 M8), through EngineCore's utility call:
+        """VLLM_V41_STORE, through EngineCore's utility call:
         'list' the entries, or 'drop' the pinned entry of ``key``."""
         if self.v41_multi_seq is None or self.v41_multi_seq.slots.store is None:
             raise ValueError("VLLM_V41_STORE is off")
@@ -1767,6 +1779,13 @@ class Scheduler(SchedulerInterface):
                 return {"dropped": None, "key": key, "why": "no such key"}
             return {"dropped": key, "entry": entry}
         raise ValueError(f"v41_store_admin: unknown action {action!r}")
+
+    def v41_twice_admin(self, action: str) -> dict:
+        """VLLM_V41_TWICE, through EngineCore's utility call: 'on' or 'off' sets
+        the default for requests that say nothing, 'status' only reads."""
+        if self.v41_twice is None:
+            raise ValueError(f"no think-twice add-on is loaded ({TWICE_KNOB} is not set)")
+        return self.v41_twice.admin(action)
 
     def _v41_init_multi_seq(self, vllm_config: VllmConfig) -> None:
         """VLLM_V41_MULTI_SEQ: one slot per running request, one request per
@@ -1805,6 +1824,8 @@ class Scheduler(SchedulerInterface):
             slices=self._v41_slices,
         )
         self.v41_multi_seq.held = self._v41_held
+        if envs.VLLM_V41_TWICE:
+            self.v41_twice = ThinkTwice(envs.VLLM_V41_TWICE, envs.VLLM_V41_TWICE_SAID)
         self.kv_cache_manager.v41_multi_seq_slots = self.v41_multi_seq.slots
         logger.info(
             "VLLM_V41_MULTI_SEQ=1 active (scheduler): %s; prefill beside "
@@ -2191,7 +2212,7 @@ class Scheduler(SchedulerInterface):
         if self._v41_slices is not None:
             self._v41_slices.answered()  # the engine applies every step's answer, in the order sent
         if self.v41_multi_seq is not None and self.v41_multi_seq.slots.store is not None:
-            # VLLM_V41_STORE (bed boot 4): every worker ran this step's
+            # VLLM_V41_STORE: every worker ran this step's
             # restores; the chunks they read are no longer held.
             for new_req in scheduler_output.scheduled_new_reqs:
                 if new_req.v41_store_restore is not None:
@@ -2221,7 +2242,7 @@ class Scheduler(SchedulerInterface):
                 kv_connector_stats = kv_connector_stats.aggregate(kv_stats)
 
         if self.dspark_cut_stats is not None and model_runner_output.dspark_cut is not None:
-            # Item 2a: lengths of drafts verified in this step (or a later one).
+            # The cut: lengths of drafts verified in this step (or a later one).
             # A request already freed (or finished and kept only for a KV
             # transfer) is never verified again: the loop below skips it the
             # same way. Its lengths (its last proposal, reported one round
@@ -2421,7 +2442,7 @@ class Scheduler(SchedulerInterface):
                         and self.v41_multi_seq.slots.store is not None
                         and req_id in self.v41_multi_seq.slots.pin_results
                     ):
-                        # Item 5: the warm call's reply names its pin result.
+                        # The warm call's reply names its pin result.
                         from vllm.v1.core.sched.v41_store import pin_reply
 
                         kv_transfer_params = {"v41_store_pin": pin_reply(
@@ -2817,6 +2838,8 @@ class Scheduler(SchedulerInterface):
                 self._v41_read_company()
             self._enqueue_waiting_request(request)
             self.requests[request.request_id] = request
+            if self.v41_twice is not None:
+                self.v41_twice.add(request)
             if self.connector is not None:
                 self.connector.on_new_request(request)
             if self.log_stats:
@@ -3098,7 +3121,7 @@ class Scheduler(SchedulerInterface):
 
     def shutdown(self) -> None:
         if self.v41_multi_seq is not None and self.v41_multi_seq.slots.store is not None:
-            # VLLM_V41_STORE (Amendment 7): the queued entry files are written.
+            # VLLM_V41_STORE: the queued entry files are written.
             self.v41_multi_seq.slots.store.shutdown()
         if self.kv_event_publisher:
             self.kv_event_publisher.shutdown()

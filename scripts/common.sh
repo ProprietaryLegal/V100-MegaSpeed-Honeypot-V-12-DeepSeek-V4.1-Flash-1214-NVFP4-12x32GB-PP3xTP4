@@ -68,3 +68,16 @@ fetch_list() {  # fetch_list LIST FOLDER WHAT: every file of the list into the f
   export -f fetch; export DIR=$2
   xargs -P 4 -L 1 bash -c 'fetch "$@" || exit 1' fetch <<< "$list" || die "not every file is there yet, see above"
 }
+
+# Resolve each selected index before the driver sees it. Keep UUIDs out of logs.
+visible_devices() {
+  local devices
+  devices=$(nvidia-smi --query-gpu=index,uuid --format=csv,noheader | awk -F', ' -v cards="$1" '
+    { id[$1] = $2 }
+    END {
+      n = split(cards, order, ",")
+      for (i = 1; i <= n; i++) printf "%s%s", i == 1 ? "" : ",", id[order[i]]
+    }') || die "cannot identify the selected cards"
+  [[ $devices =~ ^GPU-[0-9a-fA-F-]+(,GPU-[0-9a-fA-F-]+){11}$ ]] || die "expected twelve card identifiers"
+  printf '%s' "$devices"
+}

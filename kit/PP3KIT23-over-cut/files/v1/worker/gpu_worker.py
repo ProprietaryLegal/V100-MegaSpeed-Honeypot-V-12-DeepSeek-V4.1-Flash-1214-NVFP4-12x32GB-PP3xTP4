@@ -56,6 +56,7 @@ from vllm.runtime_resources import runtime_resources_for
 from vllm.sequence import IntermediateTensors
 from vllm.tasks import SupportedTask
 from vllm.tracing import instrument
+from vllm.triton_utils import v41_forms
 from vllm.utils.mem_constants import GiB_bytes
 from vllm.utils.mem_utils import MemorySnapshot, format_gib, memory_profiling
 from vllm.utils.torch_utils import (
@@ -436,6 +437,9 @@ class Worker(WorkerBase):
         if envs.VLLM_V41_WORKER_CORE:
             # Refused here, before the weights, on a machine with too few cores.
             v41_worker_core.core_of(self.rank, self.parallel_config.world_size)
+        if envs.VLLM_V41_FORMS:
+            ranks = self.parallel_config.tensor_parallel_size
+            v41_forms.open_book(self.rank // ranks, self.rank % ranks, ranks)
         if self._v41_lean_enabled:
             config = self.parallel_config
             if (
@@ -591,6 +595,8 @@ class Worker(WorkerBase):
 
         if self._v41_lean_enabled:
             self._init_v41_lean_handoff()
+        elif envs.VLLM_V41_TWICE:
+            raise ValueError(f"VLLM_V41_TWICE needs {V41_LEAN_HANDOFF_SWITCH}=1")
 
         if self._ple_offload_enabled:
             self.model_runner._setup_ple_offload(
@@ -612,6 +618,11 @@ class Worker(WorkerBase):
             raise ValueError(f"{V41_LEAN_HANDOFF_SWITCH} requires DeepSeek V4.1")
         pp, tp = get_pp_group(), get_tp_group()
         slices = envs.VLLM_V41_READ_SLICES != "0"
+        if envs.VLLM_V41_PP_EARLY != "0" and not (slices and envs.VLLM_V41_EDGE_ROWS):
+            raise ValueError(
+                f"VLLM_V41_PP_EARLY={envs.VLLM_V41_PP_EARLY} needs VLLM_V41_READ_SLICES, whose hand-off "
+                "of a chunk it opens early, and VLLM_V41_EDGE_ROWS=1"
+            )
         handoff: LeanHandoff | ReadLane = LeanHandoff(
             pp,
             tp,
@@ -626,6 +637,15 @@ class Worker(WorkerBase):
 
             handoff = ReadLane(
                 handoff, self.model_runner, self.scheduler_config.max_num_batched_tokens
+            )
+        if envs.VLLM_V41_TWICE:
+            from vllm.models.deepseek_v41 import multi_rows
+            from vllm.v1.worker.gpu.v41_twice import open_rounds
+
+            handoff = open_rounds(
+                handoff, self.model_runner, pp, tp, envs.VLLM_V41_TWICE,
+                hop6=self._v41_handoff_options.hop6, slices=slices, groups=multi_rows.ENABLED,
+                context=self.model_config.max_model_len,
             )
         self._v41_lean_handoff = handoff
         if self._v41_handoff_options.run_ahead or slices:
@@ -1119,6 +1139,9 @@ class Worker(WorkerBase):
         # the model initialization and profiling.
         set_random_seed(self.model_config.seed)
 
+        if envs.VLLM_V41_FORMS:
+            v41_forms.prepare()
+
         # All warmup is done — start monitoring for unexpected JIT
         # compilations that would cause latency spikes during inference.
         from vllm.triton_utils.jit_monitor import (
@@ -1371,6 +1394,11 @@ class Worker(WorkerBase):
         self, grammar_output: "GrammarOutput | None"
     ) -> ModelRunnerOutput | AsyncModelRunnerOutput:
         return self.model_runner.sample_tokens(grammar_output)
+
+    def behind_answer(self) -> None:
+        """VLLM_V41_ANSWER_FIRST: the worker's loop calls it once a message's
+        answer has left; the work that need not hold up an answer runs here."""
+        self.model_runner.behind_answer()
 
     def _use_sm70_static_pp_hidden_transfer(self, num_tokens: int) -> bool:
         """Whether this step has the exact metadata-free PP tensor contract."""
@@ -1720,6 +1748,12 @@ class Worker(WorkerBase):
     def check_health(self) -> None:
         # worker will always be healthy as long as it's running.
         return
+
+    def finish(self, seconds: float) -> tuple[int, int]:
+        from vllm.v1.worker.gpu.shutdown import finish_v41_saves
+
+        torch.cuda.synchronize(self.device)
+        return finish_v41_saves(seconds)
 
     def save_sharded_state(
         self,

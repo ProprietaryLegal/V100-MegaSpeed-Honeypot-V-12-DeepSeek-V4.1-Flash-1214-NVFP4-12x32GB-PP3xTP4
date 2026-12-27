@@ -134,19 +134,17 @@ _FUSED_TOPK = envs.VLLM_V41_INDEX_TOPK == "1"
 
 _INDEX_TILE_BYTES = int(envs.VLLM_V41_INDEX_TILE_MB) << 20
 
-# L4 (KFUS1 report §25): with this knob on, select_compressed_positions hands
+# With this knob on, select_compressed_positions hands
 # off to _select_compressed_positions_overlap, where the TP reduction and
 # top-k of score tile i run on a side stream while the main stream scores
 # tile i + 1. Same kernels on the same inputs, and every rank issues the same
-# collectives in the same order. Off by default (V41PKG maps
-# VLLM_V41_INDEX_OVERLAP here); off, none of the code below runs.
+# collectives in the same order. Off by default (VLLM_V41_INDEX_OVERLAP); off, none of the code below runs.
 _INDEX_OVERLAP = envs.VLLM_V41_INDEX_OVERLAP == "1"
 _INDEX_SIDE: dict = {}
 
-# indexer1103: VLLM_V41_INDEX_FUSE (index_fuse.py). None = off: the prefill
+# VLLM_V41_INDEX_FUSE (index_fuse.py). None = off: the prefill
 # branch of select_packed_positions is unchanged and nothing below runs. The
-# import sits here, not in the import block, so the kit patch also applies on
-# top of other import edits to this block.
+# import sits here, not in the import block, beside its only use.
 from vllm.models.deepseek_v41 import index_fuse  # noqa: E402
 
 _INDEX_FUSE = index_fuse.from_env()
@@ -369,7 +367,7 @@ def _gather_attention(
 
 WINDOW_RING = 256  # positions per layer ring; > window + 6 draft rows
 
-# VLLM_V41_KEYS_SHARE (KCAMP1106 S6 N3): decode keys shared within an indexer group.
+# VLLM_V41_KEYS_SHARE: decode keys shared within an indexer group.
 from vllm.models.deepseek_v41 import keys_share as _keys_share  # noqa: E402
 
 _KEYS_SHARE = _keys_share.ENABLED
@@ -931,6 +929,18 @@ if _INDEX_OWN6:
     from vllm.model_executor.kernels import v41index_bind
 
     v41index_bind._library()  # a missing or changed library stops the boot
+if envs.VLLM_V41_SEEK6:
+    if not _INDEX_OWN6:
+        raise ValueError("VLLM_V41_SEEK6 requires INDEX_OWN6")
+    from vllm.model_executor.kernels import v41seek6_bind
+
+    v41seek6_bind.library()
+if envs.VLLM_V41_BEST6:
+    if not _INDEX_OWN6:
+        raise ValueError("VLLM_V41_BEST6 requires INDEX_OWN6")
+    from vllm.model_executor.kernels import v41best6_bind
+
+    v41best6_bind.library()
 
 
 _CUDA_INDEX = {}
@@ -952,7 +962,7 @@ def _cuda_index_scores():
 
 
 def _index_reduce_live(bank, partial, positions, ratio, width):
-    """TOK1103: sum the four ranks' partial scores over the live columns only.
+    """Sum the four ranks' partial scores over the live columns only.
 
     v41k index_reduce_live reads every rank's bank over CUDA IPC (per-CTA
     epoch flags, release/acquire at system scope) and adds columns
@@ -1107,13 +1117,13 @@ def _score_prefill(
         and out.numel() <= (32 << 20)
         and out.is_contiguous()
     ):
-        from vllm.model_executor.kernels import v41k23
+        from vllm.model_executor.kernels import v41astra
 
-        v41k23.load()
+        v41astra.load()
         if pairs:
-            torch.ops.v41k23.score_pairs(out, q, weights, keys, live)
+            torch.ops.v41astra.score_pairs(out, q, weights, keys, live)
         else:
-            torch.ops.v41k23.score_prefill(out, q, weights, keys, live)
+            torch.ops.v41astra.score_prefill(out, q, weights, keys, live)
         return
     _INDEX_FUSE.scorer(out, q, weights, keys, live)
 
@@ -1121,7 +1131,7 @@ def _score_prefill(
 def _select_fused(
     q, weights, keys, live, positions, valid_tokens, ratio, all_reduce, top_k
 ):
-    """indexer1103 prefill: index_fuse.select with today's all-reduce tile."""
+    """Prefill: index_fuse.select with today's all-reduce tile."""
     from vllm.model_executor.kernels import v41_index_push
     from vllm.models.deepseek_v41.index_topk import index_topk
 
@@ -1203,7 +1213,7 @@ def _gather_attention_packed(
 
 _ATTN_FUSED = envs.VLLM_V41_ATTN_FUSED == "1"
 
-# VLLM_V41_ATTN_CHAIN (KCAMP1106 K2 install): decode QK / PV as cuBLAS's own HMMA chain, same bytes (k2attn.so).
+# VLLM_V41_ATTN_CHAIN: decode QK / PV as cuBLAS's own HMMA chain, same bytes (k2attn.so).
 _ATTN_CHAIN_VALUE = __import__("os").environ.get("VLLM_V41_ATTN_CHAIN", "0")
 if _ATTN_CHAIN_VALUE not in ("0", "1"):
     raise ValueError("VLLM_V41_ATTN_CHAIN requires 0 or 1")
@@ -1319,20 +1329,20 @@ def _attend_fused(q, keys, unused, scale, attn_sink, output, scores):
 
             init_logger(__name__).info("V4.1 attention chain: enabled exact HMMA order (n 2..8, width 640, k2attn cfg 1014)")
         if _QK6 and n == 6:
-            from vllm.model_executor.kernels import v41k23
+            from vllm.model_executor.kernels import v41astra
 
-            v41k23.load()
-            torch.ops.v41k23.qk6(q, keys, scores)
+            v41astra.load()
+            torch.ops.v41astra.qk6(q, keys, scores)
         else:
             torch.ops.k2attn.qk(q, keys, scores, 1014, 0)
     else:
         torch.bmm(q, keys.transpose(1, 2), out=scores, out_dtype=torch.float32)
     probs = _attention_probs(scores, unused, attn_sink, scale)
     if _attn_chain and _PV_DECODE and n <= 6:
-        from vllm.model_executor.kernels import v41k23
+        from vllm.model_executor.kernels import v41astra
 
-        v41k23.load()
-        torch.ops.v41k23.pv_decode(probs, keys, output)
+        v41astra.load()
+        torch.ops.v41astra.pv_decode(probs, keys, output)
     elif _attn_chain:
         torch.ops.k2attn.pv(probs, keys, output, 1014, 0)
     else:
@@ -1458,13 +1468,13 @@ def attend_paged_latents(
             decode = q.shape[0] <= 8
             keys_grid = width
             if _KEYS_SHARE and decode:
-                # VLLM_V41_KEYS_SHARE (S6 N3): the group's compressed keys are
+                # VLLM_V41_KEYS_SHARE: the group's compressed keys are
                 # already in the store's buffer; gather the window keys only.
                 keys, unused, keys_grid = _keys_share.plan(store, topk, n, width, window)
             if decode and store.direct_decode:
                 if window != 128 or count != 512 or not ring:
                     raise ValueError("Direct decode requires the 128+512 resident packed layout")
-                torch.ops.v41k23.gather_hot(
+                torch.ops.v41astra.gather_hot(
                     window_ring, window_values, positions, valid_tokens, topk,
                     store.hot[source], keys, unused, ratio, first, keys_grid,
                 )

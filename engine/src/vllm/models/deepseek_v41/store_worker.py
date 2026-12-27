@@ -474,6 +474,12 @@ def make_store_worker(runner, inner) -> StoreWorker | None:
 _ACTIVE: list[StoreWorker] = []
 
 
+def finish_all(seconds: float) -> tuple[int, int]:
+    """shutdown.py, at a stop: every store's waiting saves (a worker has one store)."""
+    each = [worker.store.finish(seconds) for worker in _ACTIVE if worker.store is not None]
+    return sum(waited for waited, _ in each), sum(lost for _, lost in each)
+
+
 def shutdown_all() -> None:
     """shutdown.py: join every store's save and writer threads."""
     while _ACTIVE:

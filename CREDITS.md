@@ -122,3 +122,7 @@ The 1017 build (until 2026-12-16):
 PLI Labs' Volta architecture research and custom-kernel research, which this build stands on, are published in the
 research hub [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research), with the author and
 licence of every file, including the third-party kernels and the pull request descriptions.
+
+## December 27 additions
+
+The grouped expert kernels in `v41act6`, `v41slimx` and `v41dk23_ops` derive from [dnv2003/v100-skinny](https://github.com/dnv2003/v100-skinny) through vLLM. Each directory carries its MIT notice. The optional second pass is off. The [0xMagnus](addons/think-twice/0xMagnus/LICENSE) and [sliderforthewin](addons/think-twice/sliderforthewin/LICENSE) notices accompany its support code. No add-on weights are bundled.

@@ -406,7 +406,7 @@ _V41_STORE_GAUGES: dict = {}
 
 
 def record_v41_store(gauge_cls, stats: dict, engine_idx: int) -> None:
-    """VLLM_V41_STORE (item 5): the store's entries and bytes by kind and
+    """VLLM_V41_STORE: the store's entries and bytes by kind and
     tier, and its cumulative hits, refusals by reason and refused pins, as
     gauges (created at the first stats, so nothing appears with the store off)."""
 
@@ -1066,7 +1066,7 @@ class PrometheusStatLogger(AggregateStatLoggerBase):
                 ],
             )
 
-        # draft-checking item 2a: the DSpark cut's series, present from boot at
+        # The DSpark cut's series, present from boot at
         # zero; None (nothing imported or registered) with the cut off.
         self.dspark_cut_prom = DSparkCutProm.for_config(
             self._gauge_cls, vllm_config, engine_indexes
@@ -1410,7 +1410,7 @@ class StatLoggerManager:
 
 
 class DSparkCutProm:
-    """draft-checking item 2a (VLLM_DSPARK_CUT_MODE shadow/on) on /metrics.
+    """DSpark cut (VLLM_DSPARK_CUT_MODE shadow/on) on /metrics.
 
     Built with the logger, so every series is present from boot at zero (a
     tool reading /metrics before the first round reads zeros, not "absent");

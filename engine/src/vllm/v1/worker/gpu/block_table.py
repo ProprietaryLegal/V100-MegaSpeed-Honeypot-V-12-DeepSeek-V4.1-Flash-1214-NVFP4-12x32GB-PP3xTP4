@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from collections.abc import Iterable
 
+import numpy as np
 import torch
 
+from vllm import envs
 from vllm.triton_utils import tl, triton
 from vllm.v1.attention.backends.utils import PAD_SLOT_ID
 from vllm.v1.worker.gpu.buffer_utils import StagedWriteTensor, UvaBackedTensor
@@ -119,7 +121,12 @@ class BlockTables:
             start = self.num_blocks.np[i, req_index] if not overwrite else 0
             block_ids = new_block_ids[i]
             bpk = self.blocks_per_kv_block[i]
-            if bpk > 1:
+            if envs.VLLM_V41_BLOCKS_I32:
+                # Every write of a step as an array: a tensor takes arrays or lists between two apply_write calls.
+                block_ids = np.asarray(block_ids, dtype=np.int32)
+                if bpk > 1:
+                    block_ids = (block_ids[:, None] * bpk + np.arange(bpk, dtype=np.int32)).reshape(-1)
+            elif bpk > 1:
                 block_ids = [b * bpk + k for b in block_ids for k in range(bpk)]
             self.block_tables[i].stage_write(req_index, start, block_ids)
             self.num_blocks.np[i, req_index] = start + len(block_ids)

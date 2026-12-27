@@ -2,7 +2,7 @@
 """VLLM_V41_PP_BULK: a prompt step's hand-off by the cards' copy engines.
 
 NCCL sends with a kernel, and that kernel shares the card with the next prompt chunk: beside an 84 MB send the chunk's own kernels
-run at 0.45 of their speed (profiled, 34 sends). It also begins to receive only when the receiving board's current step has
+run at 0.45 of their speed (measured over 34 sends). It also begins to receive only when the receiving board's current step has
 ended. Here no kernel runs on either side: the bytes land in a buffer on the receiving card beside its running chunk, and its step
 then copies the landed tensors into their own memory, in the order of its stream. Two routes, chosen per rail from the PCI tree:
 
@@ -13,7 +13,7 @@ by the host, elsewhere: across the root ports of this host, copies written by on
 copy engine writes the parts of the hand-off into pinned host memory, the receiver's takes each part as soon as it lies there. Two
 words of host memory carry the order: `sent` counts the parts that have arrived there, `taken` the hand-offs that have left it.
 Both ends cut a hand-off into the same parts, because the cut follows from the byte counts alone. Every card of a board shares the
-board's way into host memory, 6.2 GB/s in all (measured 2026-12-23), against 6 GB/s for each rail inside the switch.
+board's way into host memory, 6.2 GB/s in all (measured), against 6 GB/s for each rail inside the switch.
 
 Cards wait for a word and write it as stream operations, not as kernels.
 """
@@ -166,6 +166,18 @@ class BulkSend:
         (self._to_card if self.direct else self._to_host)(tensors, sizes)
         return Moved(lane.stream.record_event())
 
+    def in_parts(self, sizes: Sequence[Sequence[int]]) -> "PartsOut":
+        """One hand-off whose groups of tensors become ready one after the other; ``sizes`` are the bytes of all of them."""
+        lane, whole = self.lane, sum(map(slot_bytes, sizes))
+        if self.direct:
+            raise RuntimeError("PP_BULK: a hand-off in parts goes by the host")
+        if whole > self.room:
+            raise RuntimeError(f"PP_BULK: a hand-off of {whole} bytes, the landing buffer holds {self.room}")
+        lane.number += 1
+        if lane.number > SLOTS:
+            lane.wait(lane.taken, lane.number - SLOTS)
+        return PartsOut(lane, [list(group) for group in sizes], self.announces)
+
     def _to_card(self, tensors: Sequence[torch.Tensor], sizes: Sequence[int]) -> None:
         lane, place = self.lane, self.landing
         if lane.number > 1:
@@ -179,12 +191,40 @@ class BulkSend:
         lane = self.lane
         if lane.number > SLOTS:
             lane.wait(lane.taken, lane.number - SLOTS)
-        slot = lane.slot
-        for part in cut(sizes):
-            for p in part:
-                lane.copy(slot + p.place, tensors[p.field].data_ptr() + p.start, p.count, _TO_HOST)
-            lane.parts += 1
-            lane.write(lane.sent, lane.parts)
+        _write_out(lane, tensors, sizes, lane.slot)
+
+
+def _write_out(lane: _Lane, tensors: Sequence[torch.Tensor], sizes: Sequence[int], place: int) -> None:
+    for part in cut(sizes):
+        for p in part:
+            lane.copy(place + p.place, tensors[p.field].data_ptr() + p.start, p.count, _TO_HOST)
+        lane.parts += 1
+        lane.write(lane.sent, lane.parts)
+
+
+class PartsOut:
+    """The rest of one hand-off that has begun (BulkSend.in_parts). The lane carries nothing else before it is done."""
+
+    def __init__(self, lane: _Lane, sizes: list[list[int]], announces: bool = False) -> None:
+        self.lane, self.sizes, self.place, self.announces = lane, sizes, lane.slot, announces
+
+    def give(self, tensors: Sequence[torch.Tensor]) -> None:
+        """The next group, as the caller's stream leaves it. It must stay so until the hand-off has been waited for."""
+        sizes = _bytes(tensors)
+        if not self.sizes or sizes != self.sizes[0]:
+            raise RuntimeError(f"PP_BULK: a group of {sizes} bytes, announced were {self.sizes[:1]}")
+        del self.sizes[0]
+        self.lane.stream.wait_stream(torch.cuda.current_stream())
+        if self.announces:  # with the first group: its bytes begin to move
+            self.lane.write(self.lane.moving, self.lane.number)
+            self.announces = False
+        _write_out(self.lane, tensors, sizes, self.place)
+        self.place += slot_bytes(sizes)
+
+    def done(self) -> Moved:
+        if self.sizes:
+            raise RuntimeError(f"PP_BULK: {len(self.sizes)} groups of a hand-off have not been given")
+        return Moved(self.lane.stream.record_event())
 
 
 class BulkTake:
@@ -244,17 +284,46 @@ class BulkTake:
             lane.stream.wait_event(self.free)
             lane.write(lane.taken, lane.number)
 
+    def in_parts(self, sizes: Sequence[Sequence[int]]) -> list[tuple[torch.cuda.Event, list[torch.Tensor]]]:
+        """The other end of BulkSend.in_parts: for each group, when it has landed, and its tensors' bytes in the landing buffer.
+        Whoever has read them all calls ``release``."""
+        lane, whole = self.lane, sum(map(slot_bytes, sizes))
+        if self.direct or self.landed is not None or whole > self.room:
+            raise RuntimeError(f"PP_BULK: no place for a hand-off of {whole} bytes in parts (direct: {self.direct})")
+        lane.number += 1
+        if self.free is not None:
+            lane.stream.wait_event(self.free)
+        groups, place = [], 0
+        for group in sizes:
+            self._read_in(group, place)
+            event = lane.stream.record_event()
+            tensors = []
+            for size in group:
+                tensors.append(self.buffer[place : place + size])
+                place += -(-size // _ALIGN) * _ALIGN
+            groups.append((event, tensors))
+        lane.write(lane.taken, lane.number)
+        self.landed = event, [whole]
+        return groups
+
+    def release(self) -> None:
+        """The caller's stream has read the parts out of the landing buffer."""
+        self.landed, self.free = None, torch.cuda.current_stream().record_event()
+
     def _from_host(self, sizes: Sequence[int]) -> None:
         lane = self.lane
         if self.free is not None:
             lane.stream.wait_event(self.free)
-        slot = lane.slot
+        self._read_in(sizes, 0)
+        lane.write(lane.taken, lane.number)
+
+    def _read_in(self, sizes: Sequence[int], offset: int) -> None:
+        lane, slot = self.lane, self.lane.slot + offset
         for part in cut(sizes):
             lane.parts += 1
             lane.wait(lane.sent, lane.parts)
             for p in part:
-                lane.copy(self.landing + p.place, slot + p.place, p.count, _TO_CARD)
-        lane.write(lane.taken, lane.number)
+                lane.copy(self.landing + offset + p.place, slot + p.place, p.count, _TO_CARD)
 
     def unload(self, out: Sequence[torch.Tensor], sizes: Sequence[int]) -> None:
         mine, place = torch.cuda.current_stream().cuda_stream, self.landing

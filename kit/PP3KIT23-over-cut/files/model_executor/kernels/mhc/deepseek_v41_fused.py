@@ -969,11 +969,11 @@ def _hc_transition3(
     # chunk order. The stage-ending call without a next mix stays unchanged.
     six = tokens == 6 and mix
     if six and (_HC6_PARTS or _HC6_FINISH):
-        from vllm.model_executor.kernels import v41k23
+        from vllm.model_executor.kernels import v41astra
 
-        v41k23.load()
+        v41astra.load()
     if six and _HC6_PARTS:
-        torch.ops.v41k23.hc6_parts(
+        torch.ops.v41astra.hc6_parts(
             residual, y, post, comb, fn, collapse_pre, cbuf, dots, sq, csq
         )
     else:
@@ -997,7 +997,7 @@ def _hc_transition3(
             enable_fp_fusion=False,
         )
     if six and _HC6_FINISH and (norm_eps, hc_eps, iters) == (1e-20, 1e-6, 20):
-        torch.ops.v41k23.hc6_finish(
+        torch.ops.v41astra.hc6_finish(
             residual, y, post, comb, dots, sq, csq, cbuf, norm_weight, out,
             scale, base, pre, post_n, comb_n,
         )

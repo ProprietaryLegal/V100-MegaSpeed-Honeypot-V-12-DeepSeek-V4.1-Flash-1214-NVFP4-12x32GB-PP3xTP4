@@ -185,8 +185,18 @@ class Seat:
         now = self.now
         assert isinstance(now, Under)
         if self.handoff.bulk_send is not None:
-            self.handoff.send(now.schedule, output)
+            leave = self.handoff.send if self.handoff.open is None else self.handoff.departed
+            leave(now.schedule, output)
         now.sent = True
+
+    def run_uncut(self) -> None:
+        """A chunk that nobody else waits for, from its first layer here to its last. VLLM_V41_PP_EARLY: it may leave in parts."""
+        now = self.now
+        assert isinstance(now, Under)
+        if self.handoff.bulk_send is not None:
+            self.inner.depart = self.handoff.departure(now.schedule)
+        self.run(1, 1)
+        self.inner.depart = None
 
     def _run(self, part: int, of: int) -> bool:
         now = self.now
@@ -279,7 +289,7 @@ class ReadLane:
         if self.seat.handoff.bulk_take is not None:
             self.seat.handoff.expect(chunk)
         self._begin(-1, chunk)
-        self.seat.run(1, 1)
+        self.seat.run_uncut()
         self._end(-1)
         self.runner.execute_model_state = self.ended.pop(-1)
         return None

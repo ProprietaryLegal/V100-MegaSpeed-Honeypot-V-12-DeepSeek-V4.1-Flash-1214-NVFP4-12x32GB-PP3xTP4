@@ -17,7 +17,7 @@ import torch
 from torch import Tensor
 
 import vllm.envs as envs
-from vllm.model_executor.kernels import v41k23
+from vllm.model_executor.kernels import v41astra
 
 ROWS: Final = 6
 WIDTH: Final = 5120
@@ -106,7 +106,7 @@ class PushHC6:
         sample_shape = (ROWS, WIDTH)
         if not torch.cuda.is_current_stream_capturing():
             raise RuntimeError("PUSH_HC6 outside target graph capture")
-        v41k23.load()
+        v41astra.load()
         y = torch.empty_like(x)
         cbuf = torch.empty(sample_shape, dtype=torch.float32, device=device)
         dots = torch.empty((ROWS, 20, 24), dtype=torch.float32, device=device)
@@ -141,7 +141,7 @@ class PushHC6:
         pre = torch.empty_like(collapse)
         post_next = torch.empty_like(post)
         comb_next = torch.empty_like(comb)
-        torch.ops.v41k23.hc6_finish(
+        torch.ops.v41astra.hc6_finish(
             residual,
             y,
             post,

@@ -166,7 +166,7 @@ def _route_fast(
 
 
 @triton.jit
-def _k23_pick6(logits, bias, probs, ids):
+def _astra_pick6(logits, bias, probs, ids):
     t = tl.program_id(0)
     e = tl.arange(0, 512)
     valid = e < 384
@@ -197,7 +197,7 @@ def _k23_pick6(logits, bias, probs, ids):
 
 @triton.jit
 def _live_pick6(logits, bias, tokens, drafts, probs, ids, DEAD: tl.constexpr):
-    """_k23_pick6, but a dead draft's row takes row 0's route (live_rows.py)."""
+    """_astra_pick6, but a dead draft's row takes row 0's route (live_rows.py)."""
     t = tl.program_id(0)
     dead = (tl.load(tokens + t) == DEAD) & (tl.load(drafts) != 0) & (t > 0)
     r = tl.where(dead, 0, t)
@@ -261,7 +261,7 @@ def route_topk(logits, bias, top_k=6, scale=1.5, prune=None, fast=None, live=Non
             rows = None if live is None else (live.input_ids, live.drafts, live.dead)
             pick6(logits.contiguous(), bias, rows, probs, ids)
         elif live is None:
-            _k23_pick6[(tokens,)](logits.contiguous(), bias, probs, ids, num_warps=4)
+            _astra_pick6[(tokens,)](logits.contiguous(), bias, probs, ids, num_warps=4)
         else:
             _live_pick6[(tokens,)](
                 logits.contiguous(), bias, live.input_ids, live.drafts, probs, ids,

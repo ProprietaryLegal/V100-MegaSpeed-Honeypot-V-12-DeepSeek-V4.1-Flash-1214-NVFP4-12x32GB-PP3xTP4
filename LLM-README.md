@@ -8,7 +8,7 @@ Jump to [Start here](#start-here), [Build one library](#build-one-library), [Byt
 A short switch name in an entry inherits the `VLLM_V41_` prefix unless the full name is shown.
 The compiler column gives the CUDA release for each recipe or the host compiler for CPU code.
 
-### The 36 libraries in kernels/libraries.toml
+### The 61 libraries in kernels/libraries.toml
 
 | Library | Source folder | Compiler | Entry file |
 |---|---|---|---|
@@ -48,6 +48,31 @@ The compiler column gives the CUDA release for each recipe or the host compiler 
 | [`v41prefmoe`](#v41prefmoe) | `kernels/v41prefmoe/` | 12.8 | `prefill_iq.cu` |
 | [`v41qpnrb4`](#v41qpnrb4) | `kernels/v41qpnrb4/` | 12.8 | `v41qpnrb4.cu` |
 | [`k3s4_blas`](#k3s4_blas) | `engine/src/vllm/models/deepseek_v41/` | 12.8 | `s4_blas.cpp` |
+| [`v41act6`](#v41act6) | `kernels/v41act6/` | 12.4 | `act6.cu` |
+| [`v41act6_evict`](#v41act6_evict) | `kernels/v41act6/` | 12.4 | `act6.cu` |
+| [`v41ask6`](#v41ask6) | `kernels/v41ask6/` | 12.4 | `ask6.cu` |
+| [`v41best6`](#v41best6) | `kernels/v41best6/` | 12.4 | `best6.cu` |
+| [`v41choose6`](#v41choose6) | `kernels/v41choose6/` | 12.4 | `choose6.cu` |
+| [`v41dk23_ops_evict`](#v41dk23_ops_evict) | `kernels/v41dk23_ops/` | 12.8 | `binding6.cpp` |
+| [`v41downq`](#v41downq) | `kernels/v41downq/` | 12.4 | `downq.cu` |
+| [`v41five`](#v41five) | `kernels/v41five/` | 12.4 | `five.cu` |
+| [`v41keys6`](#v41keys6) | `kernels/v41keys6/` | 12.4 | `keys6.cu` |
+| [`v41late6`](#v41late6) | `kernels/v41late6/` | 12.4 | `settle.cu` |
+| [`v41late6_evict`](#v41late6_evict) | `kernels/v41late6/` | 12.4 | `settle.cu` |
+| [`v41lean6`](#v41lean6) | `kernels/v41lean6/` | 12.4 | `lean6.cu` |
+| [`v41open6`](#v41open6) | `kernels/v41open6/` | 12.4 | `open6.cu` |
+| [`v41pf25_attn`](#v41pf25_attn) | `kernels/v41pf25/` | 12.4 | `attn.cu` |
+| [`v41pf25_norm`](#v41pf25_norm) | `kernels/v41pf25/` | 12.4 | `norm.cu` |
+| [`v41plan6`](#v41plan6) | `kernels/v41choose6/` | 12.4 | `choose6.cu` |
+| [`v41quick6`](#v41quick6) | `kernels/v41quick6/` | 12.4 | `quick6.cu` |
+| [`v41seek6`](#v41seek6) | `kernels/v41seek6/` | 12.4 | `seek6.cu` |
+| [`v41slimx_evict`](#v41slimx_evict) | `kernels/v41slimx/` | 12.4 | `slim_experts.cu` |
+| [`v41turn6`](#v41turn6) | `kernels/v41turn6/` | 12.4 | `turn6.cu` |
+| [`v41twice6`](#v41twice6) | `kernels/v41twice6/` | 12.4 | `twice6.cu` |
+| [`v41twicemix`](#v41twicemix) | `kernels/v41twicemix/` | 12.4 | `mix.cu` |
+| [`v41unit6`](#v41unit6) | `kernels/v41late6/` | 12.4 | `settle.cu` |
+| [`v41unit6_evict`](#v41unit6_evict) | `kernels/v41late6/` | 12.4 | `settle.cu` |
+| [`v41unpack16`](#v41unpack16) | `kernels/v41unpack16/` | 12.4 | `unpack16.cu` |
 
 ### Inside the engine wheel
 
@@ -316,6 +341,356 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 ## Library entries
 
+### v41act6
+
+**Source** `kernels/v41act6/act6.cu` and [build recipe](kernels/v41act6/build.sh).
+
+**Switch** `ACT6`.
+
+**Contract** Apply limited SwiGLU and the routed expert down projection together. Round activations to FP16 before multiplying.
+
+**Port** Compare with separate activation and slim down, including experts with no rows and six rows.
+
+**Build** `one v41act6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41act6_evict
+
+**Source** `kernels/v41act6/act6.cu` and [build recipe](kernels/v41act6/build.sh).
+
+**Switch** `ACT6 + EVICT6`.
+
+**Contract** Apply limited SwiGLU and the routed expert down projection together. Round activations to FP16 before multiplying. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+
+**Port** Compare with separate activation and slim down, including experts with no rows and six rows.
+
+**Build** `one v41act6_evict`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41ask6
+
+**Source** `kernels/v41ask6/ask6.cu` and [build recipe](kernels/v41ask6/build.sh).
+
+**Switch** `ASK6`.
+
+**Contract** Project the six index queries and weights for eight heads in one launch.
+
+**Port** Check each head’s query and weight independently before scoring.
+
+**Build** `one v41ask6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41best6
+
+**Source** `kernels/v41best6/best6.cu` and [build recipe](kernels/v41best6/build.sh).
+
+**Switch** `BEST6`.
+
+**Contract** Merge the four cards’ index candidates and select the final positions.
+
+**Port** Compare winning indices with the original index merge, including ties across cards.
+
+**Build** `one v41best6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41choose6
+
+**Source** `kernels/v41choose6/choose6.cu` and [build recipe](kernels/v41choose6/build.sh).
+
+**Switch** `CHOOSE6`.
+
+**Contract** Compute 384 scores per row and choose six weighted experts. UNIT6 replaces this standalone route in the default late path.
+
+**Port** Compare scores, expert order and weights at the sixth-place cutoff.
+
+**Build** `one v41choose6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41dk23_ops_evict
+
+**Source** `kernels/v41dk23_ops/binding6.cpp` and [build recipe](kernels/v41dk23_ops/build.sh).
+
+**Switch** `EVICT6`.
+
+**Contract** Use evict-first reads in the draft extension. Keep Torch registration separate from the ordinary build. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+
+**Port** Compare all five draft picks and the target checks in separate processes.
+
+**Build** `one v41dk23_ops_evict`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41downq
+
+**Source** `kernels/v41downq/downq.cu` and [build recipe](kernels/v41downq/build.sh).
+
+**Switch** `DOWN_Q5`.
+
+**Contract** Multiply six shared expert rows of width 576 into 5120 outputs directly from Q5 codes. Disabled. The timing experiment was inconclusive.
+
+**Port** Compare against cuBLAS on unpacked weights, including cancelling terms and final FP16 rounding.
+
+**Build** `one v41downq`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41five
+
+**Source** `kernels/v41five/five.cu` and [build recipe](kernels/v41five/build.sh).
+
+**Switch** `BLOCK_CHECK`.
+
+**Contract** Check five sampled guesses as a block. Disabled. The distribution check passed but individual answers changed. Quality is unestablished.
+
+**Port** Check acceptance probabilities and the residual distribution at each rejection position.
+
+**Build** `one v41five`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41keys6
+
+**Source** `kernels/v41keys6/keys6.cu` and [build recipe](kernels/v41keys6/build.sh).
+
+**Switch** `KEYS6`.
+
+**Contract** Write the compressed rows and index keys for six rows on the card that owns them.
+
+**Port** Compare the changed cache rows and untouched neighbors across a page boundary.
+
+**Build** `one v41keys6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41late6
+
+**Source** `kernels/v41late6/settle.cu` and [build recipe](kernels/v41late6/build.sh).
+
+**Switch** `LATE6`.
+
+**Contract** Finish the four-card reduction while deferring coefficients to the next launch. UNIT6 selects the alternate router in this build.
+
+**Port** Check the reduced row and next layer input against computing coefficients immediately.
+
+**Build** `one v41late6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41late6_evict
+
+**Source** `kernels/v41late6/settle.cu` and [build recipe](kernels/v41late6/build.sh).
+
+**Switch** `LATE6 + EVICT6`.
+
+**Contract** Finish the four-card reduction while deferring coefficients to the next launch. UNIT6 selects the alternate router in this build. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+
+**Port** Check the reduced row and next layer input against computing coefficients immediately.
+
+**Build** `one v41late6_evict`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41lean6
+
+**Source** `kernels/v41lean6/lean6.cu` and [build recipe](kernels/v41lean6/build.sh).
+
+**Switch** `LEAN6`.
+
+**Contract** Use a common program for query, two output projections and the shared expert gate and up projection.
+
+**Port** Check each matrix separately against its original operation, preserving accumulation order.
+
+**Build** `one v41lean6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41open6
+
+**Source** `kernels/v41open6/open6.cu` and [build recipe](kernels/v41open6/build.sh).
+
+**Switch** `OPEN6`.
+
+**Contract** Open up to six tokens and perform both Engram lookups.
+
+**Port** Compare both tables and embeddings for each valid row count from one through six.
+
+**Build** `one v41open6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41pf25_attn
+
+**Source** `kernels/v41pf25/attn.cu` and [build recipe](kernels/v41pf25/build.sh).
+
+**Switch** `ATTN_LANE`.
+
+**Contract** Run packed prompt attention with a key per lane between query and output projections.
+
+**Port** Check sparse positions, masks and partial final tiles against the original attention.
+
+**Build** `one v41pf25_attn`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41pf25_norm
+
+**Source** `kernels/v41pf25/norm.cu` and [build recipe](kernels/v41pf25/build.sh).
+
+**Switch** `NORM_ONE`.
+
+**Contract** Normalize prompt or turn rows with one launch per normalization.
+
+**Port** Compare both forms with separate reductions, including the last partial chunk.
+
+**Build** `one v41pf25_norm`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41plan6
+
+**Source** `kernels/v41choose6/choose6.cu` and [build recipe](kernels/v41choose6/build.sh).
+
+**Switch** `PLAN6`.
+
+**Contract** Compile the router with PLAN6 and LATE6 to emit the grouped expert plan. Disabled. Quality is unestablished.
+
+**Port** Compare group offsets and row order with the standalone grouping step.
+
+**Build** `one v41plan6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41quick6
+
+**Source** `kernels/v41quick6/quick6.cu` and [build recipe](kernels/v41quick6/build.sh).
+
+**Switch** `QUICK6`.
+
+**Contract** Run six-row target attention with the TURN_ATTEND6 interface and optional late coefficients.
+
+**Port** Compare with turn6, including a delayed last score group. The qualification caught all 37 injected faults.
+
+**Build** `one v41quick6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41seek6
+
+**Source** `kernels/v41seek6/seek6.cu` and [build recipe](kernels/v41seek6/build.sh).
+
+**Switch** `SEEK6`.
+
+**Contract** Search the local part of the index before the four-card candidate merge.
+
+**Port** Compare local scores and indices with the original search before communication.
+
+**Build** `one v41seek6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41slimx_evict
+
+**Source** `kernels/v41slimx/slim_experts.cu` and [build recipe](kernels/v41slimx/build.sh).
+
+**Switch** `EVICT6`.
+
+**Contract** Use evict-first reads in the grouped routed expert projection. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+
+**Port** Compare outputs with ordinary slimx using identical packed panels and routes.
+
+**Build** `one v41slimx_evict`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41turn6
+
+**Source** `kernels/v41turn6/turn6.cu` and [build recipe](kernels/v41turn6/build.sh).
+
+**Switch** `TURN_ATTEND6`.
+
+**Contract** Run six-row attention between query and output projections. QUICK6 supersedes this launch on the default path.
+
+**Port** Compare with the separate projections and attention on short and long prefixes.
+
+**Build** `one v41turn6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41twice6
+
+**Source** `kernels/v41twice6/twice6.cu` and [build recipe](kernels/v41twice6/build.sh).
+
+**Switch** `TWICE6`.
+
+**Contract** Apply optional second-pass corrections. Requires add-on weights and the second pass. Disabled. Quality is unestablished.
+
+**Port** Compare corrected activations with the separate operations at each affected layer.
+
+**Build** `one v41twice6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41twicemix
+
+**Source** `kernels/v41twicemix/mix.cu` and [build recipe](kernels/v41twicemix/build.sh).
+
+**Switch** `TWICE_MIX`.
+
+**Contract** Prepare and select between two passes. Requires the optional second pass. Disabled. Quality is unestablished.
+
+**Port** Compare the chosen rows and intermediate mixture for each decision.
+
+**Build** `one v41twicemix`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41unit6
+
+**Source** `kernels/v41late6/settle.cu` and [build recipe](kernels/v41late6/build.sh).
+
+**Switch** `UNIT6`.
+
+**Contract** Build the late path with the router in v41unit6/choose6.cu and attention in v41turn6/turn6.cu. A block handles one unit before selection.
+
+**Port** Check all 384 scores, selected experts and next attention inputs against the ordinary late path.
+
+**Build** `one v41unit6`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41unit6_evict
+
+**Source** `kernels/v41late6/settle.cu` and [build recipe](kernels/v41late6/build.sh).
+
+**Switch** `UNIT6 + EVICT6`.
+
+**Contract** Build the late path with the router in v41unit6/choose6.cu and attention in v41turn6/turn6.cu. A block handles one unit before selection. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+
+**Port** Check all 384 scores, selected experts and next attention inputs against the ordinary late path.
+
+**Build** `one v41unit6_evict`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
+### v41unpack16
+
+**Source** `kernels/v41unpack16/unpack16.cu` and [build recipe](kernels/v41unpack16/build.sh).
+
+**Switch** `UNPACK16`.
+
+**Contract** Expand resident Q5_K or eight-bit packed matrices to row-major FP16, singly or in pairs.
+
+**Port** Compare every unpacked half with the original conversion, including tail blocks.
+
+**Build** `one v41unpack16`
+
+**Record** No isolated speed claim. See the [three-stage measurements](docs/speed-1214.md) for the complete default configuration.
+
 ### v41astra_ops
 
 **Source** `kernels/v41astra/binding.cpp`, `kernels/v41astra/astra.h`, `kernels/v41astra/routing.cu`, `kernels/v41astra/attention.cu`, `kernels/v41astra/transition.cu`, `kernels/v41astra/projection.cu`, `kernels/v41astra/index.cu`, `kernels/v41astra/score.cu`, `kernels/v41astra/score6.cu` and `kernels/v41astra/chain.cu`.
@@ -377,7 +752,7 @@ Retune the eight-row tile without changing the lane tree or the short final tile
 
 **Build** `one v41pf23_layer`
 
-**Proof** For the proposed test, compare every partial against `v41mhc` and the final expert row against the three separate operations at 877 and 4092 rows.
+**Proof** For the proposed test, compare every partial against `v41mhc` and the final expert row against the three separate operations at about 900 and 4092 rows.
 Reject the supplied `-DBREAK=3` missing shuffle and `-DBREAK=1` single rounding.
 
 **Credit** PLI Labs, Apache-2.0.
@@ -961,7 +1336,7 @@ Astra finishes the normalized FP16 rows and next mix.
 **Why** Overlap peer writes with residual work.
 Two alternating mailboxes carry 16-byte packets on one ordered stream per rank.
 
-**Record** In a three-stage single-request test with four V100s per stage at 185 W and 1530 MHz, steady generation across 877, 61440 and 128000 prompt tokens rose 1.99% from 168.84 to 172.20 tokens/s.
+**Record** In a three-stage single-request test with four V100s per stage at 185 W and 1530 MHz, steady generation across about 900, 61440 and 128000 prompt tokens rose 1.99% from 168.84 to 172.20 tokens/s.
 The read result was inconclusive.
 
 **Port** Require full peer access and verify packet visibility and the `0x7f7f7f7f` empty marker.
@@ -1084,7 +1459,7 @@ Compare the stock grouped product on real route counts.
 **Build** `one v41pfw2`
 
 **Proof** Proposed.
-Compare all output bits with both `w2_panels` and packed QPN at 192, 877, 4092 and 4096 tokens.
+Compare all output bits with both `w2_panels` and packed QPN at 192, about 900, 4092 and 4096 tokens.
 Reject a build starting each odd tile at the next scale or dropping group 35.
 
 **Credit** Adapted from the v41tiles panels by PLI Labs and vLLM contributors, Apache-2.0.

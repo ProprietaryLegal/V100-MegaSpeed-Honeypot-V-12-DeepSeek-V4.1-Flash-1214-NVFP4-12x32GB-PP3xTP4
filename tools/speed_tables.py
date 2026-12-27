@@ -27,9 +27,7 @@ field is ignored. A cell missing from the file is left out; a duplicated cell st
 import argparse, html, json, pathlib, re, sys
 
 # The one line to change when the bench conditions change:
-CONDITIONS = ("DeepSeek-V4.1-Flash-1214, kit PP3KIT23-over-cut (92 rows, 2026-12-20), twelve V100-SXM2 32 GB at 185 W a card, no "
-              "clock ceiling, memory clock 1,053 MHz on the middle stage's four cards and stock 877.5 MHz on the other eight; "
-              "greedy, thinking off, 1,024 tokens out, prompts read cold, one run per cell")
+CONDITIONS = 'DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 27 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. Medians of three runs'
 
 KINDS = ("code", "prose")            # shown in this order; other kinds in the file are ignored
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -235,7 +233,7 @@ def bars_panel(out, t, th, x0, w, top, bottom, title, labels, past, now, fmt, ax
 def change_chart(old, new, th, names):
     W, H, top, bottom, w = 880, 400, 134, 316, 232
     lengths = [n for n in sorted({n for (_, n, s) in new if s == 1}) if all((k, n, 1) in c for k in KINDS for c in (old, new))]
-    out, t = frame(th, W, H, "One chat: before and after, by length of the prompt", "Tokens per second, prompts read cold. Reading is the code prompt's; prose reads at the same speed", names, FOOT)
+    out, t = frame(th, W, H, "One chat: before and after, by length of the prompt", "Tokens per second, prompts read cold. The reading panel shows the code prompt.", names, FOOT)
     for x0, title, kind, f in ((56, "Reading, tok/s", "code", lambda r: r["prefill_total"]), (344, "Writing code, tok/s", "code", lambda r: r["decode_each"][0]), (624, "Writing prose, tok/s", "prose", lambda r: r["decode_each"][0])):
         lines_panel(out, t, th, x0, w, top, bottom, title, [K(n) for n in lengths], [f(old[kind, n, 1]) for n in lengths], [f(new[kind, n, 1]) for n in lengths], f0)
         out.append(t(x0 + w / 2, bottom + 38, "prompt length, tokens", 11, th["ink2"], "middle"))
@@ -350,6 +348,7 @@ def main():
         replace_block(pathlib.Path(a.html), "<!-- speed:begin -->", "<!-- speed:end -->", html_tables(*parts))
         done.append(a.html)
     if a.svg_dir:
+        pathlib.Path(a.svg_dir).mkdir(parents=True, exist_ok=True)
         for name, svg in pictures.items():
             (pathlib.Path(a.svg_dir) / name).write_text(svg)
         done.append(f"{a.svg_dir}: {len(pictures)} pictures")

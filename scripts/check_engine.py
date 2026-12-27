@@ -1,6 +1,7 @@
 """check_engine.py LIBRARIES.toml SITE BENCH: the installed engine imports and every kernel library loads. No card is used."""
 import ctypes
 import importlib
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -20,5 +21,9 @@ for name, row in libraries.items():
     path = bench / row["to"].removeprefix("bench/") if row["to"].startswith("bench/") else site / row["to"]
     if not path.is_file():
         sys.exit(f"check_engine.py: {name}: {path} was not built")
-    ctypes.CDLL(str(path))
+    if name == "v41dk23_ops_evict":
+        # Both draft variants register the same torch operators. Each server uses just one.
+        subprocess.run([sys.executable, "-I", "-c", "import ctypes, sys, torch; ctypes.CDLL(sys.argv[1])", str(path)], check=True)
+    else:
+        ctypes.CDLL(str(path))
 print(f"torch {torch.__version__}, the engine and {len(libraries)} kernel libraries load")

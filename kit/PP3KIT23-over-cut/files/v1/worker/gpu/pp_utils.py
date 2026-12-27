@@ -145,7 +145,7 @@ class PPHandler:
                 if self.is_last_rank
                 else BackTake(pp.cpu_group, self.last_rank)
             )
-        # Two workers on a card (a layout not released): a wait on the broadcast
+        # Two workers on a card (V4.1 in five stages): a wait on the broadcast
         # stream would hold a compute unit while both workers' launches need
         # them all. There the wait goes to the head of the step that uses the
         # result; the scheduler sends that step after the result was read.

@@ -111,6 +111,11 @@ class WorkerBase:
         """Basic health check (override for device-specific checks)."""
         return
 
+    def finish(self, seconds: float) -> tuple[int, int]:
+        """The server stops, no step comes any more. Returns when this worker's card has ended all it was given and
+        its saves are on the disk, or ``seconds`` have passed: how many saves waited, and how many are not there."""
+        return 0, 0
+
     def init_device(self) -> None:
         """Initialize device state, such as loading the model or other on-device
         memory allocations.

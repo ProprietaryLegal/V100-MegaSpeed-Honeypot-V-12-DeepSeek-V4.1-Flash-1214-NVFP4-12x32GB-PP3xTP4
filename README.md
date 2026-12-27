@@ -18,7 +18,7 @@ scripts/install.sh                                          # check, compiler, e
 ```
 
 The [converted model](https://huggingface.co/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4) is ready to download.
-`scripts/install.sh` builds the engine and 36 kernel libraries, then runs `scripts/model.sh` to download 415 GB and check each file against [its SHA-256](config/model.txt).
+`scripts/install.sh` builds the engine and 61 kernel libraries, then runs `scripts/model.sh` to download 415 GB and check each file against [its SHA-256](config/model.txt).
 For the model alone, run `scripts/model.sh`. To convert the original checkpoint yourself, use `scripts/install.sh --convert`.
 
 You need twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver from 550 to 580, twelve processor cores,
@@ -27,13 +27,11 @@ You need twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver
 
 If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.md](LLM-README.md).
 
-**What was tested, 2026-12-25.** In an empty Ubuntu 24.04 container a fresh clone from GitHub fetched the compiler and the Python packages and built the engine and all 36 kernel
-libraries. The result loads; 34 of the libraries hold the same code as our server's, the other two hold no kernel and differ only through the version of the host compiler. From the public
-checkpoint the programs in `convert/` made every model file, the 320 of the experts, the dense weights, the drafter and the Engram tables, each equal to the sha256 of the file we serve. On our twelve cards
-`scripts/install.sh` then ran from its first step to its last, with a container build of the same source, the checkpoint and the converted files already in place: the server was ready after 229 seconds and passed the
-smoke test, and seven long prompts got the same answers from it, token for token, as from our own server. On the same machine `scripts/weights.sh` checked
-all 51 files of the checkpoint, and `scripts/convert.sh` ran from its first line to its last, with 38 of the 40 expert layers and the Engram tables already converted. The ready model was tested on 2026-12-26: from an empty folder `scripts/model.sh` fetched and checked its nine small files,
-and the 165 large ones agree in size and sha256 with the list Hugging Face keeps. **Not run:** the 415 GB of the model or the 429 GB of the checkpoint downloaded in one go, and any machine but ours.
+The December 27 benchmark used the installed three-stage engine. The benchmark used local copies of the model files.
+
+We built the wheel and 61 libraries from a fresh checkout on Ubuntu 24.04.4 with existing CUDA toolkits. Both installer checks passed 44 card pairs, all six smoke tests passed and the CPU suite passed 41 tests. Compared with the benchmark package, all 58 libraries containing GPU code had matching GPU instruction listings. One host library was identical. The host code in `v41bt23_engram` and `k3s4_blas` differed, as did the compiler versions.
+
+We used installed system packages and a mix of local and downloaded files checked against the published hashes. We did not repeat the full model download, original checkpoint conversion, optional configurations or the 48-case benchmark on the fresh checkout.
 
 Weights: [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4)
 @ `cfb4d6fa`, made from [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
@@ -41,31 +39,31 @@ Weights: [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/Lib
 
 ## Speed
 
-All figures MEASURED on our twelve cards with our own bench tool, on the serving port. The speed tables and the picture of writing beside a read were taken on the cut before this one (175 rows), with every switch the same; the cut published here adds three cures (kit README, "Three faults cured at the end") and passed the same qualification.
+At 128K, one request wrote **329.8 tokens/s for code and 181.9 for prose**. Three requests wrote 727 and 423 tokens/s together. Four were slower than three. See the [full measurements](docs/speed-1214.md) for ranges and the cost of running more chats.
 
 <!-- speed:begin -->
-Conditions: DeepSeek-V4.1-Flash-1214, kit PP3KIT23-over-cut (175 rows, 2026-12-24), twelve V100-SXM2 32 GB at 185 W a card, no clock ceiling, memory clock 1,053 MHz on eight cards and stock 877.5 MHz on the first stage's four; greedy, thinking off, 1,024 tokens out, prompts read cold, one run per cell.
+Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 27 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. Medians of three runs.
 
 **One request** (writing is the request's own output rate after its first token; reading is the prompt over the time to the first token):
 
 | Context | Code: writing, tok/s | Prose: writing, tok/s | Code: reading, tok/s | Prose: reading, tok/s | First token |
 |---|---:|---:|---:|---:|---:|
-| 1K | 273.5 | 146.0 | 2,191 | 2,678 | 0.4 to 0.5 s |
-| 8K | 307.6 | 146.1 | 6,348 | 6,669 | 1.2 to 1.3 s |
-| 32K | 283.7 | 141.5 | 9,062 | 9,084 | 3.6 s |
-| 64K | 309.8 | 142.2 | 9,543 | 9,532 | 6.9 s |
-| 128K | 286.8 | 154.9 | 9,715 | 9,702 | 13.5 s |
-| 256K | 252.0 | 147.7 | 9,442 | 9,457 | 27.7 to 27.8 s |
+| 1K | 312.0 | 169.2 | 3,182 | 3,283 | 0.3 s |
+| 8K | 355.6 | 169.0 | 7,713 | 7,751 | 1.1 s |
+| 32K | 325.9 | 164.1 | 10,186 | 10,173 | 3.2 s |
+| 64K | 355.4 | 166.4 | 10,537 | 10,536 | 6.2 s |
+| 128K | 329.8 | 181.9 | 10,652 | 10,637 | 12.3 s |
+| 256K | 292.6 | 174.2 | 10,300 | 10,279 | 25.5 s |
 
 **Several requests at once, 32K tokens each**, released together (each request's own writing rate, their sum, and the first tokens from the first to the last request):
 
 | Requests | Code: each, tok/s | Code: sum, tok/s | Prose: each, tok/s | Prose: sum, tok/s | First tokens |
 |---|---:|---:|---:|---:|---:|
-| 1 | 283.7 | 284 | 141.5 | 142 | 3.6 s |
-| 2 | 231.0 to 276.7 | 508 | 125.4 to 138.5 | 264 | 6.0 to 7.3 s |
-| 3 | 177.2 to 256.6 | 660 | 102.8 to 126.5 | 347 | 7.9 to 11.1 s |
-| 4 | 134.0 to 220.0 | 709 | 75.8 to 99.0 | 353 | 9.9 to 15.2 s |
-| 8 | in turn | - | 45.1 to 61.3 | 410 | 16.2 to 33.4 s |
+| 1 | 325.9 | 326 | 164.1 | 164 | 3.2 s |
+| 2 | 267.9 to 319.2 | 587 | 145.8 to 160.7 | 306 | 5.4 to 6.5 s |
+| 3 | 200.2 to 287.5 | 743 | 114.7 to 140.6 | 387 | 7.2 to 9.9 s |
+| 4 | 122.9 to 177.5 | 604 | 58.6 to 69.6 | 258 | 9.0 to 13.6 s |
+| 8 | in turn | - | 33.6 to 42.4 | 291 | 14.6 to 31.0 s |
 <!-- speed:end -->
 
 <picture>
@@ -73,18 +71,15 @@ Conditions: DeepSeek-V4.1-Flash-1214, kit PP3KIT23-over-cut (175 rows, 2026-12-2
   <img alt="Writing and reading speed of one request by prompt length, code and prose" src="docs/img/speed-1214-light.svg" width="880">
 </picture>
 
-Every cell: [docs/speed-1214.md](docs/speed-1214.md). Tables, pictures and cell page are written by
-`tools/speed_tables.py` from the bench's own output. Each cell is one run, started with the hottest card at 68 C or
-under. A request's writing speed depends on the text it generates (code drafts well, prose less), so read the figures as
-bands of a few per cent. The pipeline carries one request per step, so prompts released together share one reading speed.
-The first of them is answered while the others are still being read, the last once all of them are read.
+[All 48 cases and ranges](docs/speed-1214.md) come from three runs on the serving port. Each case started with the hottest card at 68 °C or cooler. The figures are medians, including each position in a sorted list of request rates. We report a sum only when all writers overlapped for at least a second in every run. For charts alone, use `python3 docs/img/make_charts.py --1214 BENCH.jsonl --no-repo --svg-dir DIR`. See [the table generator](tools/speed_tables.py) for comparison and follow-up inputs. Without `--no-repo` it replaces the tables, including the file containing the ranges.
 
-Eight requests at once (the build has eight slots), released together, summed over the eight: 704 tok/s code and 392 prose at 1K (last first token after 3 to 4 s); 398 prose at 8K; 410 prose at 32K. With code at 8K and 32K the first of the eight had finished before the last began to write, so there is no sum. Longer prompts were not run with eight.
+At eight concurrent 1K prompts, total writing fell from 704 to 447 tokens/s for code and from 392 to 246 for prose. With eight 8K or 32K code prompts, some answers finished before all eight began writing.
 
 ## Before and after this release
 
-The same bench on the same twelve cards, cell for cell: the kit of 2026-12-20 (before) and the kit of this release
-(after). Between the two runs the third stage's four cards also got the higher memory clock that the second stage had already (877.5 to 1,053 MHz), so the kit alone did not make the whole difference.
+The December 24 run used 185 W on every card. On December 27 four cards had a 200 W limit and the other eight stayed at 185 W. Memory clocks were unchanged. The comparison includes both the software and power changes. December 24 used one run per case.
+
+At 128K, writing gained 15.0% for code and 17.4% for prose with one request. With four requests the total fell by 14.6% and 26.2% respectively. The time until all four began answering fell from 54.9 to 50.0 seconds.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/speed-1214-change-dark.svg">
@@ -97,126 +92,52 @@ The same bench on the same twelve cards, cell for cell: the kit of 2026-12-20 (b
 </picture>
 
 <!-- change:begin -->
-**One chat**, kit of 20 December -> kit of 24 December:
+**One chat**, Dec 24 -> Dec 27:
 
 | Context | Reading, tok/s | Writing code, tok/s | Writing prose, tok/s | First token, code prompt |
 |---|---:|---:|---:|---:|
-| 1K | 1,842 -> 2,191 (+18.9 %) | 207 -> 274 (+32.0 %) | 105 -> 146 (+39.3 %) | 0.56 -> 0.47 s |
-| 8K | 4,851 -> 6,348 (+30.9 %) | 242 -> 308 (+27.2 %) | 107 -> 146 (+36.9 %) | 1.69 -> 1.29 s |
-| 32K | 7,537 -> 9,062 (+20.2 %) | 219 -> 284 (+29.7 %) | 102 -> 142 (+38.5 %) | 4.35 -> 3.62 s |
-| 64K | 8,166 -> 9,543 (+16.9 %) | 236 -> 310 (+31.0 %) | 103 -> 142 (+38.1 %) | 8.03 -> 6.87 s |
-| 128K | 8,220 -> 9,715 (+18.2 %) | 214 -> 287 (+34.2 %) | 112 -> 155 (+37.8 %) | 15.95 -> 13.49 s |
-| 256K | 7,838 -> 9,442 (+20.5 %) | 188 -> 252 (+33.9 %) | 106 -> 148 (+38.9 %) | 33.45 -> 27.76 s |
+| 1K | 2,191 -> 3,182 (+45.2 %) | 274 -> 312 (+14.1 %) | 146 -> 169 (+15.9 %) | 0.47 -> 0.32 s |
+| 8K | 6,348 -> 7,713 (+21.5 %) | 308 -> 356 (+15.6 %) | 146 -> 169 (+15.7 %) | 1.29 -> 1.06 s |
+| 32K | 9,062 -> 10,186 (+12.4 %) | 284 -> 326 (+14.9 %) | 142 -> 164 (+16.0 %) | 3.62 -> 3.22 s |
+| 64K | 9,543 -> 10,537 (+10.4 %) | 310 -> 355 (+14.7 %) | 142 -> 166 (+17.0 %) | 6.87 -> 6.22 s |
+| 128K | 9,715 -> 10,652 (+9.6 %) | 287 -> 330 (+15.0 %) | 155 -> 182 (+17.4 %) | 13.49 -> 12.30 s |
+| 256K | 9,442 -> 10,300 (+9.1 %) | 252 -> 293 (+16.1 %) | 148 -> 174 (+17.9 %) | 27.76 -> 25.45 s |
 
 **Several chats at once, 128K tokens each**:
 
 | Chats | Code: sum, tok/s | Prose: sum, tok/s | Last first token |
 |---|---:|---:|---:|
-| 1 | 214 -> 287 (+34.2 %) | 112 -> 155 (+37.8 %) | 16.0 -> 13.5 s |
-| 2 | 414 -> 503 (+21.6 %) | 220 -> 285 (+29.4 %) | 31.6 -> 27.2 s |
-| 3 | 488 -> 652 (+33.4 %) | 264 -> 381 (+44.2 %) | 47.6 -> 40.9 s |
-| 4 | 484 -> 695 (+43.6 %) | 263 -> 393 (+49.4 %) | 63.6 -> 54.9 s |
+| 1 | 287 -> 330 (+15.0 %) | 155 -> 182 (+17.4 %) | 13.5 -> 12.3 s |
+| 2 | 503 -> 586 (+16.5 %) | 285 -> 336 (+17.9 %) | 27.2 -> 24.8 s |
+| 3 | 652 -> 727 (+11.7 %) | 381 -> 423 (+10.9 %) | 40.9 -> 37.3 s |
+| 4 | 695 -> 594 (-14.6 %) | 393 -> 290 (-26.2 %) | 54.9 -> 50.0 s |
 <!-- change:end -->
 
-**A follow-up in a long chat, and energy.** A separate test on 23 and 24 December, with the same cards, power, clocks and requests in
-both states, so only the kit differs: on a chat of 131,072 tokens the first word of the answer to a follow-up of 1,024 new
-tokens comes after 0.52 s (was 0.76 s), of 4,096 new tokens after 1.00 s (was
-1.41 s). Energy of the twelve cards for the same requests: -23.7 %. All 27 greedy answers of that test were the same before and after; the eight sampled ones were drawn anew, as said below.
+**Follow-ups.** Two public chats began with 131,072 tokens each. Each then added two 1,024-token turns and two 4,096-token turns. For the shorter turns, median time to first token fell from 0.52 to 0.45 seconds (0.431–0.491). For the longer turns it fell from 1.00 to 0.84 seconds (0.831–0.853). All ten answer digests matched December 24 in all three runs. The twelve cards used 48.86 kJ for those ten requests on December 24 and a median 43.81 kJ on December 27 (43.30–44.19 kJ).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/speed-1214-followup-dark.svg">
   <img alt="Seconds to the first word of a follow-up in a long chat, and the energy of the whole test, before and after this release" src="docs/img/speed-1214-followup-light.svg" width="880">
 </picture>
 
-**What is new.** Greedy answers are the same as before. One change, the rule that keeps more guesses in a sampled answer,
-draws sampled answers anew from the same chances: with the same seed the words come out different. Each change is a switch of its
-own ([kit README](kit/PP3KIT23-over-cut/README.md), "The third re-cut").
-
-- **Reading a prompt.** The drafter computes only the prompt rows it can ever read; the ends of a stage split their rows
-  over the four cards like the middle; a layer's four-card sum brings each card only its own rows; more dense weights stay
-  prepared in FP16.
-- **The sparse index** sends each card's scores straight to the card that picks from them.
-- **A long read no longer stops the chats that write**: it is cut into parts of about 30 ms, with a round for every writer in between ([below](#reading-beside-chats-that-write)).
-- **Between boards**, a prompt chunk travels by the cards' copy engines, so the next chunk's kernels keep their speed. Cut reads need it.
-- **Writing.** The drafter's three layers, its five picks and the check of its guesses have their own kernels; a round's
-  hand-offs between boards take one launch a side instead of a chain of NCCL calls.
-- **Fewer launches a layer** when writing: from the experts to the next half of a layer in one.
-- **A layer's attention in one launch** when writing. Alone on a card it was slower than the launches it replaces; in the server it is faster.
-- **Smaller programs** when writing: between two uses a kernel's code had dropped out of the card's caches, and each launch waited for it to come back.
-- **A guess the drafter itself doubts** no longer reads its own experts from memory; most of the gain is on prose and legal text.
-- **Sampled answers keep more of the drafter's guesses**, as many as a rule can that leaves the model's own chances untouched.
-- **The search over a chat's index** when writing: each card chooses in its own quarter and sends only what can still win.
-- **An edited long prompt** starts at a saved place before the change, not at its beginning.
-- **The start**: the next layer's experts are read while this layer goes to the card.
-- **Rotation angles once a step**, not in every layer: this chip's sine is slow from position 105,615 on.
-- **Long chats.** A prompt's token ids travel as one array from the web server to the cards, and a returning chat keeps
-  the hashes it already has.
+**What changed.** The server prepares inputs for the next round earlier, reuses chat encoding work and shares graph memory across slots. New kernels handle prompt attention, normalization, expert weights and the drafter’s choices. The [kernel guide](LLM-README.md) explains which switches select them.
 
 ### Reading beside chats that write
 
-One chat sends a prompt of 128,000 tokens while others are in the middle of an answer (prose; prose and code; prose, code and legal text).
-The same build with this one switch (`READ_SLICES`) off and on, in one start of the server, on / off / off / on. MEASURED 2026-12-24, means of two
-runs, the longest pause is the worst of all writers in both. Every answer was the same in all four laps.
+One chat reads 128,000 tokens while one to three others write prose, code and legal text in that order. The first four laps ran with read slicing on, off, off and on. The overlapping portions of all answers matched. A separate third run with slicing on measured the spread in pauses.
 
-| Chats writing | Read, off | Read, on | Writers together, off | On | Longest pause, off | On |
-|---|---:|---:|---:|---:|---:|---:|
-| 1 | 22.5 s | 15.8 s | 48 tok/s | 63 tok/s | 1.08 s | 0.12 s |
-| 2 | 23.6 s | 18.6 s | 148 tok/s | 174 tok/s | 1.09 s | 0.09 s |
-| 3 | 24.2 s | 21.3 s | 192 tok/s | 202 tok/s | 1.00 s | 0.09 s |
+|Writers|Read slices|Read (s)|Writing sum (tok/s)|Longest pause (ms)|
+|---:|---|---:|---:|---:|
+|1|off|20.11–20.14|55.4–55.7|897–900|
+|1|on|14.2–14.37|71.4–72.2|61–149|
+|2|off|20.9–20.93|168.2–168.6|911–912|
+|2|on|16.68–16.82|195.3–198|68–148|
+|3|off|21.79–21.91|210.4–212.3|921–923|
+|3|on|20.78–21|206.2–208.6|73–79|
 
-With no other chat busy the same read takes 13.0 s. The switch has a price where equal prompts arrive in the same instant: against a
-start of this build without it, two to four of them were done 1.2 to 1.5 % later in the median, and one group of four 7 % later.
+With three writers, slicing reduced the worst pause from 923 to 79 ms. Total writing fell slightly. The highest measured total with slicing was 208.6 tokens/s, below the lowest without it at 210.4.
 
-### RealMark
-
-[RealMark](https://github.com/kindlingai/realmark) 1.1.0 (`3f1912d`) sends one, two and four chats at once, with tool calls and texts that grow past 65,000
-tokens. This build, thinking off, seed 42: score **2,948.5**. One run of our own, not submitted.
-
-### vLLM's own benchmark
-
-`vllm bench serve` (the engine's own benchmark tool, version 1.5.2.dev of our engine copy) against the serving port:
-`--dataset-name random`, `--request-rate inf`, temperature 0, `--ignore-eos`, eight prompts per unit of concurrency,
-same conditions as above. MEASURED, one run each, no failed request.
-
-| Prompt / output tokens | Concurrency | Requests | Output tok/s | Total tok/s | Mean first token | Median first token | Mean time per output token | Mean end to end |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1,024 / 128 | 1 | 8 | 110.7 | 996 | 0.42 s | 0.39 s | 5.8 ms | 1.16 s |
-| 1,024 / 128 | 4 | 32 | 251.4 | 2,262 | 0.63 s | 0.70 s | 10.5 ms | 1.97 s |
-| 1,024 / 128 | 8 | 64 | 329.1 | 2,962 | 0.86 s | 0.99 s | 17.0 ms | 3.03 s |
-| 8,192 / 256 | 1 | 8 | 116.7 | 3,851 | 1.15 s | 1.15 s | 4.1 ms | 2.19 s |
-| 8,192 / 256 | 4 | 32 | 219.8 | 7,252 | 2.10 s | 2.10 s | 9.7 ms | 4.59 s |
-| 8,192 / 256 | 8 | 64 | 281.0 | 9,273 | 4.00 s | 3.33 s | 11.4 ms | 6.90 s |
-
-Its output rate divides the output tokens by the whole run, reading included, and its prompts are random tokens, which
-the drafter predicts poorly; the code and prose tables above are the build's writing speed on text.
-
-## Option: a build that reads faster and writes slower
-
-For work that is mostly reading, the same engine can run in five stages instead of three: 13,302 tok/s on a 128K prompt instead of 9,715
-(first token 9.9 s instead of 13.5 s), and 13 to 19 % slower writing. It is experimental: four chats instead of eight, two unexplained
-stops with three chats writing, and the quality of its sampled answers is not established. Figures, profile, switches and start:
-[options/prefill-five-stages](options/prefill-five-stages/README.md).
-
-## Against four DGX Sparks
-
-The one published four-Spark result for 1214 we could verify: [tonyd2wild/DeepSeek-V4.1-Flash-TP2-and-TP4-DGX-Sparks](https://github.com/tonyd2wild/DeepSeek-V4.1-Flash-TP2-and-TP4-DGX-Sparks)
-(commit `876b216`, measured 2026-12-15; UPSTREAM). Their conditions: four DGX Sparks, TensorFold TP4, 1214 as their EXL3
-4.0 bpw pack or DeepSeek's native FP8 / MXFP4 weights (both variants with a `wo_b` overlay), DSpark on, temperature 0,
-thinking off, one-line prompts of a few dozen tokens, 200 tokens out. Ours: the 1K cells above (a 1,024-token prompt,
-1,024 tokens out); reading against our nearest lengths.
-
-| Cell | Four Sparks, EXL3 / native | This build |
-|---|---:|---:|
-| Code, writing, one request | 142.9 / 123.8 tok/s | 273.5 |
-| Code, writing, each of four requests | 70.1 / 55.9 | 152.7 to 182.7 |
-| Prose, writing, one request | 75.0 / 72.7 | 146.0 |
-| Prose, writing, each of four requests | 44.6 / 40.3 | 92.7 to 98.2 |
-| Cold read, one request | 2,755 / 3,003 tok/s at 93,335 tokens (filler text) | 9,543 code / 9,532 prose at 65,536; 9,715 / 9,702 at 131,072 |
-
-In these cells this build writes faster per request and reads long prompts at least 3.1 times as fast. The Sparks build
-holds more: 1,048,576 tokens a request and sixteen such chats at once, against 524,288 a request here and eight chats of that length at once. Its first token on
-a short prompt (0.15 to 0.21 s on a few dozen tokens) has no matching cell here. Its aggregate over eight prompt kinds is
-not compared. We found no other published four-Spark figures for code or prose.
+The earlier [five-stage experiment](options/prefill-five-stages/README.md) has not been qualified with these changes. Its sampled answer quality remains unestablished. The December 24 RealMark and random-prompt tests were not repeated.
 
 ## What it needs
 
@@ -240,8 +161,7 @@ not compared. We found no other published four-Spark figures for code or prose.
 - Eight slots keep eight conversations warm; a chat's next turn reads only what it added. Eight chats of 524,272 tokens each fit at once: the fullest card used 30,593 of the 31,998 MiB we allow it, at 75 C at most. A conversation store saves
   finished prompts to host memory and disk and restores them later.
 - Custom SM70 kernels for the six-row decode step (the drafter's five rows plus one) and for 4,096-row prompt chunks:
-  experts, router, attention, the sparse index and its top-512 selection, the mHC transition. Each keeps the reduction
-  order of the path it replaces; each is a default-off switch ([kit README](kit/PP3KIT23-over-cut/README.md)).
+  experts, router, attention, the sparse index and its top-512 selection, the mHC transition. The [default configuration](config/engine.env) selects the optimized paths ([kit README](kit/PP3KIT23-over-cut/README.md)).
 - Data between cards goes by our own kernels where they beat NCCL, checked word for word on the cards; where two boards sit
   behind different PCIe root ports it goes through host memory, never directly.
 
@@ -250,21 +170,22 @@ not compared. We found no other published four-Spark figures for code or prose.
 | Folder | What it is |
 |---|---|
 | [`engine/src`](engine/src) | the engine that serves, whole: 1Cat-vLLM with every change of this build, the conversation store included ([engine/README.md](engine/README.md)) |
-| [`kernels/`](kernels) | the source of the 36 kernel libraries, the table of their build flags and one program that builds them |
+| [`kernels/`](kernels) | the source of the 61 kernel libraries, the table of their build flags and one program that builds them |
 | [`convert/`](convert) | from the public checkpoint to the files the server reads |
 | [`scripts/`](scripts), [`config/`](config) | install, start, stop, smoke test; settings, switches, checksums |
 | [`docs/`](docs), [`tools/`](tools), [`tests/`](tests) | measurements, history, our judges and probes. `make test` runs their CPU tests |
-| [`kit/`](kit) | history: each release's changes as a set of files. Nothing in it is needed to run the build; the [page of kit 23](kit/PP3KIT23-over-cut/README.md) explains every switch |
+| [`kit/`](kit) | history: each release's changes as a set of files. Nothing in it is needed to run the build; the [kit notes](kit/PP3KIT23-over-cut/README.md) describe the changes |
 | [`options/prefill-five-stages`](options/prefill-five-stages/README.md) | the experimental option above |
 
 ## Quality, as tested on 1214
 
-1214 repeats its own seven long reference answers token for token across captures, and the conversation-store and
-prefix-cache checks pass. No benchmark set for answer quality has been run on 1214; the published scores below are of the 1017 build.
+The previous 1214 checks reproduced seven long reference answers and verified the conversation store and prefix cache. On December 27 all ten answers in the follow-up test matched their earlier digests in every run. No benchmark set for answer quality has been run on 1214; the published scores below are of the 1017 build.
 
 ## Limits
 
-- **A bare "Hi" often gets a broken answer.** Without a system prompt, 17 of 36 short greetings to this build came back with stray line breaks or tags ("Hi" 9 of
+The saved-chat store ignores `cache_salt`. Use separate server processes and store directories for callers who require isolation. An unusable longer match can hide a shorter usable one. Allow pending writes to complete before shutdown.
+
+- **A bare "Hi" often gets a broken answer.** Without a system prompt, 17 of 36 short greetings in the December 24 test came back with stray line breaks or tags ("Hi" 9 of
   12, "Hello" 8 of 12, "Good morning" 0 of 12; 2026-12-24). This is a fault of the 1214 weights, not of the installation: others report it on other engines,
   [sglang #58929](https://github.com/sgl-project/sglang/pull/58929) and [vLLM #77409](https://github.com/vllm-project/vllm/pull/77409), both open on that day. Longer first
   messages are the way round it: with the same model on other cards of ours, our check marked none of 94 prompts of 20 tokens or more as broken and left two open.
@@ -272,8 +193,7 @@ prefix-cache checks pass. No benchmark set for answer quality has been run on 12
 - Prompts released together share one reading speed, so the last first token waits for all of them (see the tables).
 - A cached or restored turn is not token-identical to a cold read of the same text: the new rows are read in another
   chunk, so the four-card sums round in another order.
-- Thousands of short requests in a row leave a queue of saved chats in host memory, and what still waits when the server stops is not saved. With three
-  chats writing beside two or three reads the longest pause of a writing chat was 0.84 s on the cut before this one and 0.30 s on this one ([kit README](kit/PP3KIT23-over-cut/README.md), "Known limits of this cut").
+- A burst of short requests can leave a queue of saved chats in host memory. Stop new traffic before running `scripts/stop.sh`. The script waits for the workers to finish saving and checks the shutdown receipt.
 - Hours-long serving under load, and slot counts above eight, are not measured.
 - Answer quality in use is not established beyond the checks above.
 

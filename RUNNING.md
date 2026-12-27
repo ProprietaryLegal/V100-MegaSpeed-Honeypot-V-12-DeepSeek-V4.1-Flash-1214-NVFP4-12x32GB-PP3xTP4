@@ -20,11 +20,11 @@ The installer runs the machine check again after the build. The individual steps
 |---|---|---|
 | `scripts/check.sh` | says what this machine has and what is missing: programs, driver, cards and their NVLink boards, memory and drive space. Use `--convert` to include the checkpoint | |
 | `scripts/toolchain.sh` | NVIDIA's compiler, CUDA 12.8, 12.6 and 12.4, from NVIDIA's archives into the build folder. No root | 1.9 GB download |
-| `scripts/build.sh` | the Python environment (every package by hash), the engine from [`engine/src`](engine/src), the 36 kernel libraries from [`kernels/`](kernels) | 6 GB download, 4 GB of memory for each of `JOBS` compilers, no card |
+| `scripts/build.sh` | the Python environment (every package by hash), the engine from [`engine/src`](engine/src), the 61 kernel libraries from [`kernels/`](kernels) | 6 GB download, 4 GB of memory for each of `JOBS` compilers, no card |
 | `scripts/model.sh` | the converted model from [our page on Hugging Face](https://huggingface.co/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4), every file checked against the sha256 of the file this build serves | 415 GB download |
 | `scripts/weights.sh`, only with `install.sh --convert` | the checkpoint, [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4) at `cfb4d6fa`, every file checked | 429 GB download |
 | `scripts/convert.sh`, only with `install.sh --convert` | builds the model from the checkpoint and checks the expert packs, dense weights and Engram tables | 415 GB, no card |
-| `scripts/start.sh` | starts the server and waits until it answers; if it was started before, only waits. Ctrl-C while it loads ends it | twelve free cards |
+| `scripts/start.sh` | starts the server and waits until it answers; if it was started before, only waits. Ctrl-C can leave a loading server running. After it becomes ready, run `scripts/stop.sh` | twelve free cards |
 | `scripts/smoke.sh` | six questions with known answers | |
 | `scripts/stop.sh` | ends the server and waits until its processes are gone | |
 
@@ -56,6 +56,8 @@ number of compilers. The two other files are the build itself and normally stay 
 
 The server listens on `127.0.0.1:8000` and has no password. If you open it to a network, put something in front that asks for one.
 
+The three-stage launcher verifies the settings in the server process and checks the worker logs. The saved-chat store ignores `cache_salt`. Use a separate process and store directory for each group that requires isolation. Stop sending requests before `scripts/stop.sh`. It waits for every saved entry and checks the executor’s receipt. If the save check cannot finish, the server stays up. Forced shutdown can lose writes.
+
 ## The cards
 
 `scripts/cards.py` finds the three boards by their NVLink connections and prints the twelve cards in stage order; `CARDS=` in the settings overrides it. The
@@ -68,7 +70,7 @@ Between the boards data goes over PCIe. Two things there can go wrong, and `scri
 - **Direct copies between cards behind two different PCIe root ports** arrived damaged on our machine, about 1 % of the words, without any error. So
   `NCCL_P2P_LEVEL=PXB` in `config/engine.env` allows direct copies only below one switch and sends the rest through host memory. `NVL` is the careful setting: only NVLink is direct, and the server gave the same seven answers with it.
 
-Power and clocks are yours to set. The published speeds were measured at 185 W a card, with the memory clock at 1,053 MHz on eight cards and at the stock 877.5 MHz on four.
+Power and clocks are yours to set. The published speeds were measured at 185 W on eight cards and 200 W on four, with the memory clock at 1,053 MHz on eight cards and at the stock 877.5 MHz on four.
 
 ## The conversion
 

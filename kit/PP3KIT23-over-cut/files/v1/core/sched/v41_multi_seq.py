@@ -38,7 +38,7 @@ Pieces, all keyed off this module's decision:
 - model (``vllm/models/deepseek_v41/slots.py``): the slot copies and the
   binding (dictionary swaps, only when the slot changes).
 
-Every request type is served (KCAMP1106 K4d, the concurrency default): a
+Every request type is served (the concurrency default): a
 request with structured output (response_format json/json_schema, guided
 json/regex/choice/grammar, required or named tool_choice) is admitted
 EXCLUSIVE: only when no request is resident, and nothing is admitted while
@@ -53,7 +53,7 @@ one INFO line per admitted request: its slot, prompt length, the block pool's
 prefix hit, the hit taken, hit or cold and a reason from ``PrefixReason``,
 with every slot's processed length and the length of its record that matches
 the prompt (numbers only: no token ids, no text, no hashes). It reads the
-decision; it changes none (prefix-log package, DESIGN.md).
+decision; it changes none.
 
 ``VLLM_V41_SNAPSHOT_HIT=1`` (unset or 0: off, today's decisions exactly) adds
 one hit. Today a hit must lie within ``VLLM_V41_RING_REACH`` rows of the
@@ -65,8 +65,7 @@ prompt, and a later request that contains that whole prompt may start at the
 prompt's end: the rings are copied back first. ``RingTrack`` holds, per slot,
 the positions whose ring rows are exact (live rings and snapshot); the
 scheduler decides every admission from it and each worker runs the same
-arithmetic on the forwards it executes and raises if the two ever disagree
-(replay-hit package, DESIGN.md).
+arithmetic on the forwards it executes and raises if the two ever disagree.
 """
 
 from __future__ import annotations
@@ -93,8 +92,7 @@ if TYPE_CHECKING:
 
 KNOB = "VLLM_V41_MULTI_SEQ"
 # Slots are lists sized by the slot count on both sides (V41SlotTable here, V41Slots and SlotOwners on the
-# worker); nothing else is sized by this number. Four until 2026-11-17; eight for the twelve-card build's
-# concurrency arms (each slot costs a stage 183 to 272 MiB of state plus about 160 MiB of graphs per card).
+# worker); nothing else is sized by this number (each slot costs a stage 183 to 272 MiB of state plus about 160 MiB of graphs per card).
 MAX_SLOTS = 8
 # Slot k's name in the admission log line's field names (slot_a_free ...): lower-case letters and underscores only.
 SLOT_LETTERS = "abcdefgh"
@@ -193,6 +191,16 @@ RING_WINDOW = 127
 SKIP_CONE = RING_WINDOW * 18
 
 
+# VLLM_V41_ROUND_AHEAD: the rows of a decode round, one token and five drafts.
+ROUND_ROWS = 6
+
+
+def ring_rows_ahead() -> int:
+    """VLLM_V41_ROUND_AHEAD: how many ring rows past a round's end the next
+    round may have written before it was taken back."""
+    return 0 if envs.VLLM_V41_ROUND_AHEAD == "0" else ROUND_ROWS
+
+
 def snapshot_hit_requested() -> bool:
     """Unset or 0: off; 1: on; anything else is an error."""
     value = os.environ.get(SNAPSHOT_HIT_KNOB, "").strip()
@@ -251,15 +259,15 @@ TURN_CHUNKS_MAX = 8
 # rows or fewer the decode kernels run, at 6 or fewer a graph replays, and a skipped prompt step must be eager.
 TURN_CHUNK_GRAIN = 64
 # A request with fewer rows to read than this keeps the cut as before (one
-# budget chunk): a stage's step costs 55 to 72 ms whatever its rows (MEASURED,
-# window t1 of the twelve-card build, 2026-11-17: 216 / 233 / 197 ms for an
+# budget chunk): a stage's step costs 55 to 72 ms whatever its rows (MEASURED
+# on twelve V100s in three stages: 216 / 233 / 197 ms for an
 # 880-row step on the three stages against about 750 / 820 / 720 ms for 4,092
 # rows at the same context), so three steps of 300 rows take as long as one of
-# 880. PLAN Amendment 32: "turns under 2,048 new rows stay on today's path".
+# 880: turns under 2,048 new rows are not cut.
 TURN_CHUNK_MIN_TURN = 2048
 # VLLM_V41_PP_SHORT_TURN=n (0: off): a request that begins with SHORT_TURN_MIN to
-# 2,047 rows is cut into n chunks as well. The step costs above are of 2026-11-17.
-# MEASURED 2026-12-23 (130,000 tokens of context, profiler on): an 880-row
+# 2,047 rows is cut into n chunks as well. The step costs above are
+# of an earlier build. MEASURED since (130,000 tokens of context, profiler on): a roughly 900-row
 # step keeps the cards of the three stages busy for 159 / 156 / 144 ms, a 32-row
 # step for 28 / 25 / 26 ms, so two steps of half the rows overlap to advantage.
 # Under SHORT_TURN_MIN the host's launches (about 1,050 a step) set the time.
@@ -337,7 +345,7 @@ def turn_chunk_rows(
     4,092 + 3,072 rows for one reading request, whatever the turn's size
     (10,000 rows or 250,000: the head before that last chunk obeys the burst
     and the debt). Today's bound is the burst's two budget chunks, 8,184
-    rows. In seconds at 200 W (MEASURED window t1: a 4,092-row step 0.79 to
+    rows. In seconds at 200 W (MEASURED: a 4,092-row step 0.79 to
     0.89 s on a stage, 1.10 s of wall; a step 55 to 72 ms fixed plus 0.16 to
     0.18 ms a row), ESTIMATE: about 1.1 s for the head chunk and about 1.2 s
     for three 1,024-row chunks through three stages (n + 2 chunk times of
@@ -358,7 +366,7 @@ def turn_chunk_rows(
     tail = min(first_left, skip_rows)
     size = -(-(-(-tail // n)) // TURN_CHUNK_GRAIN) * TURN_CHUNK_GRAIN
     # never larger than the step's usable rows (then the tail is more than n
-    # chunks; the build's 4,092 usable rows hold any tail chunk of 3,072 / n)
+    # chunks; 4,092 usable rows hold any tail chunk of 3,072 / n)
     size = min(size, budget // TURN_CHUNK_GRAIN * TURN_CHUNK_GRAIN)
     head = left - tail
     if head >= TURN_CHUNK_GRAIN:
@@ -370,10 +378,10 @@ def turn_chunk_rows(
     return rows
 
 
-# --- VLLM_V41_STORE: conversations kept in host RAM and on disk (item 1) ------
+# --- VLLM_V41_STORE: conversations kept in host RAM and on disk ------
 STORE_KNOB = "VLLM_V41_STORE"
 STORE_DIR_KNOB = "VLLM_V41_STORE_DIR"
-# Item 5: four budgets replace item 1's two (VLLM_V41_STORE_RAM_BYTES and
+# Four budgets replace the earlier two (VLLM_V41_STORE_RAM_BYTES and
 # VLLM_V41_STORE_DISK_BYTES, refused naming these).
 STORE_PINNED_RAM_KNOB = "VLLM_V41_STORE_PINNED_RAM_BYTES"
 STORE_CONVERSATION_RAM_KNOB = "VLLM_V41_STORE_CONVERSATION_RAM_BYTES"
@@ -425,7 +433,7 @@ def _store_bytes(name: str) -> int:
 
 def store_dump_dir():
     """VLLM_V41_STORE_DUMP (test only): the dump directory, or None. It runs
-    with the store on, or off with the snapshot hit on (G0: rank identity
+    with the store on, or off with the snapshot hit on (to check rank identity
     before the store's restore is trusted)."""
     text = os.environ.get(STORE_DUMP_KNOB)
     if text is None:
@@ -442,9 +450,9 @@ def store_dump_dir():
     return directory
 
 
-# Item 5: per-request store arguments, carried in vllm_xargs
+# Per-request store arguments, carried in vllm_xargs
 # (SamplingParams.extra_args): a pin key, or skipping the store's lookup (a
-# cold reference read on a store-on server, RULE.md M9).
+# cold reference read on a store-on server).
 STORE_PIN_ARG = "v41_store_pin"
 STORE_READ_ARG = "v41_store_read"
 
@@ -551,11 +559,14 @@ class RingTrack:
     ``skip_rows``: VLLM_V41_PREFILL_SKIP_ROWS. A forward that the skip rule
     may skip (it ends ``skip_rows`` or more before the prompt's end) leaves no
     exact row before ``its end + SKIP_CONE``, whether or not a worker skipped.
+
+    ``ahead``: ring_rows_ahead(). The round behind a decode forward may have run
+    on the first stage and been taken back; what it wrote counts everywhere.
     """
 
-    __slots__ = ("skip_rows", "lo", "end", "snap_lo", "snap_end")
+    __slots__ = ("skip_rows", "ahead", "lo", "end", "snap_lo", "snap_end")
 
-    def __init__(self, skip_rows: int = 0) -> None:
+    def __init__(self, skip_rows: int = 0, ahead: int = 0) -> None:
         if skip_rows < 0 or 0 < skip_rows < SKIP_CONE + RING_ROWS:
             # the rows at a prompt's end must be exact again
             raise ValueError(
@@ -563,6 +574,7 @@ class RingTrack:
                 f"{SKIP_CONE + RING_ROWS})"
             )
         self.skip_rows = skip_rows
+        self.ahead = ahead
         self.lo = 0
         self.end = 0
         self.snap_lo = 0
@@ -647,7 +659,8 @@ class RingTrack:
                 f"the slot's rings end at {self.end}"
             )
         self.end = start + rows
-        self.lo = max(self.lo, self.end - RING_ROWS)
+        written = self.end + (self.ahead if start >= prompt_len else 0)
+        self.lo = max(self.lo, written - RING_ROWS)
         if self.skip_rows > 0 and self.end <= prompt_len - self.skip_rows:
             self.lo = max(self.lo, self.end + SKIP_CONE)
         if self.end != prompt_len:
@@ -1180,7 +1193,7 @@ class DraftingCapacity(NamedTuple):
 def drafting_request_capacity(vllm_config: VllmConfig) -> DraftingCapacity:
     """Requests that can add draft slots to one target forward.
 
-    Reuses CONCBATCH1104 bf6f71c5f7. Prefill always runs one request;
+    Prefill always runs one request;
     MULTI_ROWS decode can run several. Its bounded decode geometry must also
     fit the unchanged allocation before the one-request prefill reserve is
     valid. Resident capacity and token allocation are unchanged.
@@ -1335,12 +1348,14 @@ class V41SlotTable:
         self.store_matched: dict = {}
         # Entries restored in this step (not evicted by this step's saves).
         self.store_pinned: set = set()
-        # Item 5: request id -> its pin result, for the reply at its finish.
+        # Request id -> its pin result, for the reply at its finish.
         self.pin_results: dict = {}
         # VLLM_V41_SNAPSHOT_HIT: off, the table decides and records as before.
         self.snapshot_hits = snapshot_hits
         # Per slot: the positions its rings and its snapshot hold.
-        self.rings: list[RingTrack] = [RingTrack(skip_rows) for _ in range(num_slots)]
+        self.rings: list[RingTrack] = [
+            RingTrack(skip_rows, ring_rows_ahead()) for _ in range(num_slots)
+        ]
         # Per slot: the prompt its snapshot ends (None with rings[k].snap_end -1).
         self.snap_tokens: list[list[int] | None] = [None] * num_slots
         # Per slot: the prompt length of records[k] (None with it).
@@ -1482,7 +1497,7 @@ class V41SlotTable:
         ):
             self.snap_tokens[slot] = _tokens_of(request, request.num_prompt_tokens)
             if self.store is not None:
-                # VLLM_V41_STORE: the forward ends the prompt: save it (item 5:
+                # VLLM_V41_STORE: the forward ends the prompt: save it (
                 # as a pinned entry when the request carries a pin key).
                 params = request.sampling_params
                 pin = store_request(params.extra_args if params is not None else None).pin
@@ -1554,9 +1569,8 @@ class V41SlotTable:
             # Fresh prefill: prefer a slot without a session record worth
             # keeping (an unused slot), else the free slot freed longest ago.
             # The lowest free slot instead made every new chat evict slot 0
-            # while ended chats' records pinned the others (STALL-1107: on
-            # the overnight order, one request at a time, 16% of prompt
-            # tokens hit with three slots against 95% this way).
+            # while ended chats' records pinned the others, so most prompt
+            # tokens missed the cache.
             unused = [k for k in free if self.records[k] is None]
             slot = (
                 unused[0]
@@ -1573,7 +1587,7 @@ class V41SlotTable:
             if self.snap_matched.pop(req_id, None) is not None:
                 self.snapshot_admitted.add(req_id)
         if self.store is not None:
-            # The slot's rows that are still an entry's (DESIGN.md 5.3).
+            # The slot's rows that are still an entry's.
             if request.num_computed_tokens == 0:
                 self.store.index.set_base(slot, None)
                 self._edges_from_here(request)
@@ -1581,7 +1595,7 @@ class V41SlotTable:
                 self.store.index.base_after_hit(slot, request.num_computed_tokens)
                 if self.store.dump is not None and req_id in self.snapshot_admitted:
                     # VLLM_V41_STORE_DUMP: a snapshot hit, the reference of
-                    # a store hit (RULE.md S1 output check).
+                    # a store hit.
                     self.store.dump_start(
                         req_id, slot, request.num_computed_tokens,
                         _tokens_of(request, self.rings[slot].snap_end),
@@ -1768,8 +1782,7 @@ def may_admit(
 
 
 def group_size(num_slots: int, multi_rows: bool) -> int:
-    """Decoding requests per step: min(slots, 4) with VLLM_V41_MULTI_ROWS=1
-    (KCAMP1106 K1, multi_rows.MAX_REQUESTS), else today's one."""
+    """Decoding requests per step: min(slots, 4) with VLLM_V41_MULTI_ROWS=1, else today's one."""
     return min(num_slots, 4) if multi_rows else 1
 
 
@@ -1858,15 +1871,15 @@ class V41SchedulerMultiSeq:
             )
         self.policy = policy
         self.token_budget = token_budget
-        # VLLM_V41_MULTI_ROWS (KCAMP1106 K1): up to group_decode decoding
+        # VLLM_V41_MULTI_ROWS: up to group_decode decoding
         # requests share one step (one forward, several requests' rows);
         # 1 = one request per step. Prefill steps always run one request.
         self.group_decode = group_decode
-        # KCAMP1106 K1 C4: the engine's batch queue holds pipeline_depth steps
+        # The engine's batch queue holds pipeline_depth steps
         # (the PP size) and a decoding request has at most one step in flight.
         # Up to pipeline_depth single-request steps already share the stages,
         # so decoders group only when there are more of them than that
-        # (c4_cadence_sim.py, PP2 at the measured conc2 overlap cost: 2
+        # (simulated, PP2 at the measured cost of an overlap: 2
         # decoders 156.9 tok/s alternating vs 141.1 in one group; 3 decoders
         # 159.0 in one group vs 156.9 alternating, 144.4 in groups of 2 + 1).
         self.pipeline_depth = pipeline_depth
@@ -2299,7 +2312,7 @@ class V41SchedulerMultiSeq:
         if self.prompt_end_hold and not self.sliced:
             candidates = self._hold_reads(running, candidates)
         burst = _Burst.NORMAL
-        # Keep kit 23 ordering as a larger read group drains. An
+        # Keep the ordering as a larger read group drains. An
         # intervening short turn is not a fifth large reader.
         if (
             self.align_bursts

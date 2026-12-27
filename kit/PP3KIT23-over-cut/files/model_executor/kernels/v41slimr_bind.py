@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The router of a target layer for the six rows of a round, in little program (v41slimr.so).
 
-gate6 stands for v41retry's (the 384 scores of a row), pick6 for the router's _k23_pick6 and
+gate6 stands for v41retry's (the 384 scores of a row), pick6 for the router's _astra_pick6 and
 _live_pick6 (its six experts and their weights): the same bytes, 5.7 KB of program in place of 20.8.
 """
 

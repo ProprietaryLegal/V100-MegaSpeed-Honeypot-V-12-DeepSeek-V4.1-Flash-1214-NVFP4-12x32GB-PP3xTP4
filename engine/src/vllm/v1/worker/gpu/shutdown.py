@@ -51,6 +51,12 @@ def _clear_loaded_gpu_workspaces(config=None) -> None:
             getattr(module, function_name)(*arguments)
 
 
+def finish_v41_saves(seconds: float) -> tuple[int, int]:
+    """VLLM_V41_STORE: ``WorkerStore.finish`` (only if loaded)."""
+    module = sys.modules.get("vllm.models.deepseek_v41.store_worker")
+    return (0, 0) if module is None else module.finish_all(seconds)
+
+
 def _join_v41_store() -> None:
     """VLLM_V41_STORE: join the save and writer threads (only if loaded)."""
     module = sys.modules.get("vllm.models.deepseek_v41.store_worker")

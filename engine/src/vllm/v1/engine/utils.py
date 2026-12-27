@@ -136,6 +136,7 @@ class CoreEngineProcManager:
         is_dp = vllm_config.parallel_config.data_parallel_size > 1
 
         from vllm.v1.engine.core import EngineCoreProc
+        from vllm.v1.executor.multiproc_executor import SECONDS_TO_END
 
         self.processes: list[BaseProcess] = []
         local_dp_ranks = []
@@ -154,7 +155,10 @@ class CoreEngineProcManager:
                 )
             )
 
-        self._finalizer = weakref.finalize(self, shutdown, self.processes)
+        # The engine ends in order: the cards finish and the saves reach the
+        # disk, then its workers leave, then it does. This only limits it.
+        self.to_end = SECONDS_TO_END
+        self._finalizer = weakref.finalize(self, shutdown, self.processes, self.to_end)
         self.manager_stopped = threading.Event()
         self.failed_proc_name: str | None = None
 
@@ -201,7 +205,7 @@ class CoreEngineProcManager:
         """Shutdown engine core processes with configurable timeout."""
         self.manager_stopped.set()
         if self._finalizer.detach() is not None:
-            shutdown(self.processes, timeout=timeout)
+            shutdown(self.processes, timeout=(timeout or 0) + self.to_end)
 
     def monitor_engine_liveness(self) -> None:
         """Monitor engine core process liveness."""

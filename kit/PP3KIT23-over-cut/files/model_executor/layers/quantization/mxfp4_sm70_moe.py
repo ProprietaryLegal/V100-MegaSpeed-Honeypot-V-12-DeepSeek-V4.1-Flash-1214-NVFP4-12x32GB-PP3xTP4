@@ -67,7 +67,7 @@ _MXFP4_QPN_M1_OP: Final = "mxfp4_moe_qpn_m1_sm70_out"
 # M5 x top-3); the native op reads this once on first use.
 os.environ.setdefault("VLLM_SM70_MXFP4_GROUPED_ANY", "1")
 
-# DSpark draft rows per request (dspark_block_size). KCAMP1106 K1: with
+# DSpark draft rows per request (dspark_block_size). With
 # VLLM_V41_MULTI_ROWS=1 a call may stack several requests' blocks.
 _DRAFT_ROWS: Final = multi_rows.DRAFT_ROWS
 
@@ -641,7 +641,7 @@ class Mxfp4SM70MoEMethod(Mxfp4MoEMethod):
     def _apply_v41_draft(self, layer, x, probabilities, ids):
         """At most fifteen native TC rows, with probability before down FP16.
 
-        KCAMP1106 K1: with VLLM_V41_MULTI_ROWS=1 a call may stack several
+        With VLLM_V41_MULTI_ROWS=1 a call may stack several
         requests' 5-row draft blocks. The grouped dense stage picks its
         TurboMind kernel by the slot count (select_mxfp4_moe_dispatch_policy),
         so each block runs as its own call: the call it gets alone.

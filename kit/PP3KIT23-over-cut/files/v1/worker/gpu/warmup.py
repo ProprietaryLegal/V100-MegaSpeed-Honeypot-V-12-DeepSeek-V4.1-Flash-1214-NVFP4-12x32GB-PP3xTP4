@@ -8,6 +8,7 @@ import numpy as np
 import torch
 
 from vllm import PoolingParams, SamplingParams
+from vllm import envs
 from vllm.utils.math_utils import cdiv
 from vllm.v1.core.sched.output import (
     CachedRequestData,
@@ -190,6 +191,8 @@ def warmup_kernels(
                 for i in range(num_reqs)
             ]
 
+            # VLLM_V41_TWICE: the scheduler marks every step; no chat of the warm-up thinks twice.
+            nobody = frozenset() if envs.VLLM_V41_TWICE else None
             prefill_output = SchedulerOutput.make_empty()
             prefill_output.scheduled_new_reqs = new_reqs
             prefill_output.num_scheduled_tokens = {rid: prompt_len for rid in req_ids}
@@ -197,6 +200,7 @@ def warmup_kernels(
             prefill_output.num_common_prefix_blocks = [0] * num_kv_cache_groups
             if v41_multi_seq is not None:
                 prefill_output.v41_slots = {req_ids[0]: 0}
+                prefill_output.v41_twice = nobody
             worker_execute_model(prefill_output)
 
             if not model_runner.is_pooling_model:
@@ -246,6 +250,7 @@ def warmup_kernels(
                 decode_output.num_common_prefix_blocks = [0] * num_kv_cache_groups
                 if v41_multi_seq is not None:
                     decode_output.v41_slots = {req_ids[0]: 0}
+                    decode_output.v41_twice = nobody
 
                 worker_execute_model(decode_output)
                 worker_sample_tokens(None)

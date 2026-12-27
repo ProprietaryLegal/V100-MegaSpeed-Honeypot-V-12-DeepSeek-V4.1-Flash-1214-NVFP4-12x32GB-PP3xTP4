@@ -71,7 +71,7 @@ NUM_EXPERTS = 384
 SWIGLU_LIMIT = 10.0
 PACK_FORMAT = "nvfp4-8r-mxfp4-v1"
 # A published package's packs: one file per (layer, rank), all 384 records in
-# expert-id order, so the file order carries no ranking (HFP-01).
+# expert-id order, so the file order carries no ranking.
 PACK_FORMAT_ID_ORDER = "nvfp4-8r-mxfp4-v2-id-order"
 
 _W13_CODES = TP_INTER * HIDDEN // 2
@@ -81,7 +81,7 @@ _W2_SCALES = HIDDEN * W2_K // 32
 EXPERT_BYTES = 2 * (_W13_CODES + _W13_SCALES) + _W2_CODES + _W2_SCALES
 assert EXPERT_BYTES == 4_874_240
 
-# -- prefill timing tool (plan 04 step 1) -------------------------------------
+# -- prefill timing tool -------------------------------------
 PREFILL_TRACE_ENV = "VLLM_NVFP4_8R_PREFILL_TRACE"
 PREFILL_TRACE_WINDOW = 50
 
@@ -145,7 +145,7 @@ def _load_trace_from_env(raw: str | None) -> bool:
 
 
 _LOAD_TRACE = _load_trace_from_env(os.environ.get(LOAD_TRACE_ENV))
-# Decode route counters (plan item 8.2): off unless the switch is 1.
+# Decode route counters: off unless the switch is 1.
 _STATS = route_stats.stats_from_env(os.environ.get(route_stats.STATS_ENV))
 
 
@@ -525,7 +525,7 @@ def prefill_staging(
     return staging
 
 
-# -- WARM tier: production's IQ records (plan 01) ---------------------------
+# -- WARM tier: production's IQ records ---------------------------
 # One TP4 rank's rows of a projection, row-split (VLLM_V41_DOWN_ROWS=1):
 # role -> (rows of all four ranks, rows of one rank, 256-weight blocks per row).
 _IQ_ROWS = {"w1": (2304, 576, 20), "w3": (2304, 576, 20), "w2": (5120, 1280, 9)}
@@ -702,14 +702,14 @@ def split_maps(
 
 @dataclass(frozen=True)
 class WarmTier:
-    """The WARM side of a three-tier layer (plan 01): the IQ bank and the
+    """The WARM side of a three-tier layer: the IQ bank and the
     two extra slot maps, int32 [384], -1 where the expert is absent.
     ``host_slot_of_expert`` is the cold-set slot of each HOST expert;
     ``host_in_decode`` is true when the layer has one (a second QPN launch
     per projection over the host-RAM set). ``prefill`` is the layer's handle
-    on production's IQ prefill over this bank (plan 04 part B), or None when
+    on production's IQ prefill over this bank, or None when
     prefill runs a WARM expert from its native record staged from host RAM.
-    ``tail`` (plan 06, required) says how decode joins the native and the IQ
+    ``tail`` (required) says how decode joins the native and the IQ
     partial: the torch-op chain, or IQ slots from the group-plan kernel and
     one launch of nvfp4_8r_iq_tail (same FP32 output, bit for bit; needs the
     group-plan kernel)."""
@@ -727,28 +727,28 @@ class NativeV41Moe:
 
     ``slot_of_expert`` [384] int32 maps a global expert id to its slot in the
     set. Without ``cold`` every routed id must map to a slot (all resident).
-    With ``cold`` (a host-resident set, P3) and its ``cold_slot_of_expert``
+    With ``cold`` (a host-resident set) and its ``cold_slot_of_expert``
     the two maps must partition the 384 ids; one compaction sorts hot slots
     first, and each projection runs the grouped kernel twice into the same
     slot rows: once over the HBM bank, once over the host bank with its
     groups rotated to the front (the kernel's grid covers min(S, E) groups).
 
-    With ``warm`` (plan 01, built by ``three_tier``) the cold set holds every
+    With ``warm`` (built by ``three_tier``) the cold set holds every
     non-HOT expert for prefill, but decode runs a WARM expert's routes in
     production's IQ op from the HBM bank; only HOST routes use the cold set.
 
-    ``group_plan`` (plan 03 part B, required) says how ``forward`` builds the
+    ``group_plan`` (required) says how ``forward`` builds the
     QPN launches' route plan: the tensor-op chain or the one-launch Triton
     kernel of nvfp4_8r_group_plan (same int32 tensors, bit for bit).
     ``forward_prefill`` always uses the chain (eager, any M).
 
-    ``swiglu`` (plan item 8.4, required) says how ``forward`` computes the
+    ``swiglu`` (required) says how ``forward`` computes the
     limited SwiGLU between the two QPN projections: the torch-op chain or the
     one-launch Triton kernel of nvfp4_8r_swiglu (same FP16 output, bit for
-    bit). ``prefill_swiglu`` (D3, required) makes the same choice for
+    bit). ``prefill_swiglu`` (required) makes the same choice for
     ``forward_prefill`` (eager, any M).
 
-    ``prefill_rb`` (RB 4 patch, required) says which op runs
+    ``prefill_rb`` (required) says which op runs
     ``forward_prefill``'s QPN launches: the installed op (rb2) or
     nvfp4_8r_qpn_rb's library at RB 4 (rb4; same FP16 output, bit for bit).
     """
@@ -876,6 +876,13 @@ class NativeV41Moe:
             from vllm.model_executor.kernels import v41slimx_bind
 
             v41slimx_bind._library()  # a missing or changed library stops the boot
+        self.act_in_w2 = envs.VLLM_V41_ACT6
+        if self.act_in_w2:
+            if not (self.slim_six and self.act6):
+                raise ValueError("VLLM_V41_ACT6 requires VLLM_V41_SLIM_EXPERTS6 and VLLM_V41_SWIGLU6")
+            from vllm.model_executor.kernels import v41act6_bind
+
+            v41act6_bind.library()
         if (self.tile_decode or self.tile_prefill or self.expert_panels
                 or self.w13_k64 or self.reduce_prefill or self.six_w13 or self.six_w2 or self.act6 or self.act_prefill):
             if (experts.layout is not Layout.PACKED or experts.num_slots != NUM_EXPERTS
@@ -899,13 +906,13 @@ class NativeV41Moe:
         self.group6 = envs.VLLM_V41_GROUP6
         self.group_prefill = envs.VLLM_V41_GROUP_PREFILL
         if self.group6 or self.group_prefill:
-            from vllm.model_executor.kernels import v41k23
+            from vllm.model_executor.kernels import v41astra
 
             if experts.num_slots != NUM_EXPERTS or self.cold is not None or self.warm is not None:
-                raise ValueError("K23 group plans require all 384 experts resident")
+                raise ValueError("Astra group plans require all 384 experts resident")
             if self.group6 and group_plan is not gplan.GroupPlan.KERNEL:
                 raise ValueError("six-row groups require the kernel group plan buffers")
-            v41k23.load()
+            v41astra.load()
         self.group_plan = group_plan
         # Built (and its kernel compiled) here, before any graph capture.
         self._planner = (
@@ -922,7 +929,7 @@ class NativeV41Moe:
             swig.SwigluKernel(max_tokens, TOP_K, dev, out_cols=experts.layout.w2_k)
             if swiglu is swig.Swiglu.KERNEL else None
         )
-        # Plan 06: the fused tail of a three-tier layer, compiled here as well.
+        # The fused tail of a three-tier layer, compiled here as well.
         self._iq_tail = (
             iqt.IqTailKernel(max_tokens, dev)
             if self.warm is not None and self.warm.tail is iqt.IqTail.FUSED else None
@@ -1061,14 +1068,14 @@ class NativeV41Moe:
         it (a three-tier layer with the fused tail) and None otherwise)."""
         if (made := self.planned) is not None:
             if topk_ids.data_ptr() != made.experts.data_ptr():
-                raise RuntimeError("VLLM_V41_ROUTE4: the plan belongs to other experts")
+                raise RuntimeError("VLLM_V41_ROUTE4, VLLM_V41_PLAN6: the plan belongs to other experts")
             return [(self.experts, made.perm, made.groups, made.starts)], None
         if self._planner is not None:
             if self.group6 and topk_ids.shape == (6, TOP_K):
                 b = self._planner.buffers
                 n = 6 * TOP_K
                 perm, gids, offsets = b.perm[:n], b.gids_hot[:n], b.goff_hot[: n + 1]
-                torch.ops.v41k23.group6(topk_ids, self.slot_of_expert, perm, gids, offsets)
+                torch.ops.v41astra.group6(topk_ids, self.slot_of_expert, perm, gids, offsets)
                 return [(self.experts, perm, gids, offsets)], None
             plan = self._planner.plan(topk_ids)
             launches = [(self.experts, plan.perm, plan.gids_hot, plan.goff_hot)]
@@ -1122,6 +1129,7 @@ class NativeV41Moe:
         tiled = self.tile_decode and m >= 6
         # Each launch writes only the slot rows of its own groups.
         slim_six = self.slim_six and m == 6
+        act_in_w2 = slim_six and self.act_in_w2
         if slim_six:
             from vllm.model_executor.kernels.v41slimx_bind import six
         for e, perm, gids, goff in launches:
@@ -1136,7 +1144,9 @@ class NativeV41Moe:
                     x, e.q13, e.s13, e.g1, perm, gids, goff, TOP_K, y13, False, m,
                     self.split13, 1, int(e.order),
                 )
-        if self.act6 and m == 6:
+        if act_in_w2:
+            pass
+        elif self.act6 and m == 6:
             torch.ops.v41tiles.swiglu(y13, inter)
         elif self._swiglu_kernel is not None:
             self._swiglu_kernel(y13, inter)
@@ -1144,7 +1154,12 @@ class NativeV41Moe:
             g = y13[:, :TP_INTER].float().clamp(max=SWIGLU_LIMIT)
             u = y13[:, TP_INTER:].float().clamp(-SWIGLU_LIMIT, SWIGLU_LIMIT)
             inter[:, :TP_INTER].copy_(torch.nn.functional.silu(g) * u)
-        if slim_six:
+        if act_in_w2:
+            from vllm.model_executor.kernels.v41act6_bind import down6
+
+            for e, perm, gids, goff in launches:
+                down6(y13, e.q2, e.s2, e.g2, perm, gids, goff, y2)
+        elif slim_six:
             for e, perm, gids, goff in launches:
                 six(True, inter, e.q2, e.s2, e.g2, perm, gids, goff, y2)
         elif self.six_w2 and m == 6:
@@ -1169,7 +1184,7 @@ class NativeV41Moe:
             # slice of every native route on all rows, the IQ one the full-K
             # result of every WARM route on this rank's rows.
             if self._iq_tail is not None:
-                # Plan 06: the plan kernel wrote the IQ slots; one launch sums
+                # The plan kernel wrote the IQ slots; one launch sums
                 # the native rows (a WARM route's weight is 0.0) and adds the
                 # IQ partial into the layer's buffer.
                 assert iq_plan is not None
@@ -1228,7 +1243,7 @@ class NativeV41Moe:
         computes; each cold expert crosses PCIe once per chunk (W13 bytes in
         the first pass, W2 bytes in the second). Returns a new FP32 tensor.
 
-        With the WARM tier's IQ prefill handle (plan 04 part B) only HOST
+        With the WARM tier's IQ prefill handle only HOST
         experts are staged: a WARM route gets router weight 0.0 in the native
         reduce and runs from its IQ record in HBM instead, as in decode. The
         four TP ranks then call this in step (the IQ part takes NCCL turns).
@@ -1249,7 +1264,7 @@ class NativeV41Moe:
             perm = torch.empty(s, device=dev, dtype=torch.int32)
             gids = torch.empty_like(perm)
             goff = torch.empty(s + 1, device=dev, dtype=torch.int32)
-            torch.ops.v41k23.group_prefill(topk_ids, self.slot_of_expert, perm, gids, goff)
+            torch.ops.v41astra.group_prefill(topk_ids, self.slot_of_expert, perm, gids, goff)
             hot_launch = (perm, gids, goff)
         else:
             flat = flat.long()
@@ -1288,8 +1303,8 @@ class NativeV41Moe:
         # Peak HBM of this call: each pass's output is allocated when the pass
         # starts, and y13 with the activation's FP32 temporaries is freed
         # before y2 exists. With all of them alive at once a full chunk held
-        # 1.21 GiB here and a stage-0 card ran out at the activation
-        # (stage/piq-load/PIQ-IQ-READ-MEMORY-20261110.md); now 0.63 GiB.
+        # 1.21 GiB here and a stage-0 card ran out at the activation;
+        # now 0.63 GiB.
         y2 = None
         for names, slot_major, split in (
             (("q13", "s13", "g1"), False, self.split13),
@@ -1441,7 +1456,7 @@ TIER_SOURCE_KEYS = ("nvfp4_8r_tally", tiers.TIER_MAP_KEY)
 EXTRA_KEYS = REQUIRED_KEYS + TIER_SOURCE_KEYS
 # Valid only beside EXTRA_KEYS, and only for the residency that needs them.
 CONDITIONAL_KEYS = (tiers.HOST_SHARE_KEY, iqt.IQ_TAIL_KEY)
-TALLY_PHASE = "teacher"  # the P16 phase that stands for decode routing
+TALLY_PHASE = "teacher"  # the phase of the tally file that stands for decode routing
 
 
 def _parse_reserve(raw: object) -> dict[int, int]:
@@ -1473,7 +1488,7 @@ class TallySource:
 
 @dataclass(frozen=True, eq=False)
 class TierMapSource:
-    """Tiers fixed by a tier map file (HFP-01): no tally, no planning."""
+    """Tiers fixed by a tier map file: no tally, no planning."""
 
     path: Path
     tier_map: tiers.TierMap
@@ -1492,20 +1507,20 @@ class NativePackConfig:
     need different head-room (the last stage also holds the drafter and the
     head). The hot expert budget is the measured free HBM minus this, never
     a constant. ``residency`` says which tiers a stage's experts are split
-    into (plan 01): two_tier is the hot/cold build, the other two add the
+    into: two_tier is the hot/cold build, the other two add the
     production IQ record as a WARM tier in HBM. ``prefill_warm`` says which
-    record of a WARM expert prefill computes with (plan 04 part B); iq with
+    record of a WARM expert prefill computes with; iq with
     two_tier cannot be constructed. ``tier_source`` says where the tiers come
     from: the tally (planned at load) or a tier map (hot_iq only).
-    ``group_plan`` says how decode builds the QPN route plan (plan 03 part B):
+    ``group_plan`` says how decode builds the QPN route plan:
     chain or kernel, no default, whichever the tier source. ``swiglu`` says
-    how decode computes the limited SwiGLU (plan item 8.4): chain or kernel,
+    how decode computes the limited SwiGLU: chain or kernel,
     no default, independent of ``group_plan``. ``prefill_swiglu`` makes the
-    same choice for prefill (D3), no default, independent of ``swiglu``.
-    ``prefill_rb`` says which op runs prefill's QPN launches (RB 4 patch):
+    same choice for prefill, no default, independent of ``swiglu``.
+    ``prefill_rb`` says which op runs prefill's QPN launches:
     rb2 or rb4, no default, independent of every other key.
     ``iq_tail`` says how a
-    three-tier layer's decode joins its native and IQ partials (plan 06):
+    three-tier layer's decode joins its native and IQ partials:
     torch or fused, no default, an IqTail exactly when the residency has a
     WARM tier and None for two_tier; fused needs the group-plan kernel.
     """
@@ -1804,7 +1819,7 @@ def build_layer(
         raise ValueError(f"L{layer}: VLLM_V41_LOAD_AHEAD reads packed576 files with every expert resident")
     if ahead is None:
         raw = torch.from_numpy(read_rank_experts(cfg.packs, layer, rank, packed=cfg.packed))
-    # Same order of device allocations as the hot/cold build before plan 01.
+    # Same order of device allocations as the hot/cold build without a WARM tier.
     hot_slot = torch.from_numpy(maps.hot).to(device)
     cold_slot = torch.from_numpy(maps.cold).to(device)
     if ahead is None:
@@ -1831,7 +1846,7 @@ def build_layer(
                                    iq_tail=cfg.warm_iq_tail())
 
 
-# -- three-tier stage (plan 01): what the loader hands over ------------------
+# -- three-tier stage: what the loader hands over ------------------
 _IQ_PROJECTIONS = {"gate_proj": "w1", "up_proj": "w3", "down_proj": "w2"}
 
 

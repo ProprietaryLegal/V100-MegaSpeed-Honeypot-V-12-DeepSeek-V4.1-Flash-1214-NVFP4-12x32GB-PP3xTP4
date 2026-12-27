@@ -7,8 +7,7 @@ memory is fixed, but the eager prompt-read path allocates by chunk size and
 the allocator keeps what it once reserved unless a segment is wholly free
 (model.py releases the cache at every forward of 2,048 rows or more; a segment
 pinned by one live block stays). On the twelve-card all-NVFP4 build the middle
-stage's cards crept from 31,778 to 31,836 MiB of 32,510 in half an hour
-(window w3, 2026-11-17).
+stage's cards crept from 31,778 to 31,836 MiB of 32,510 in half an hour.
 
 At the end of warm-up (graphs captured) every worker measures its card:
 

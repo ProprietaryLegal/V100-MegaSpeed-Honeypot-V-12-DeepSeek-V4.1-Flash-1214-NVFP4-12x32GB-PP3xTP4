@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """VLLM_V41_PREFILL_FUSED_ATTN: one fused CUDA kernel per layer for prefill
-sparse attention (CONCBATCHOP1104 option 1, lever A).
+sparse attention.
 
 The kernel is philbert440/deepseek-v4.1-v100 ``csrc/ds41_sparse_prefill_sm70.cu``
-(Apache-2.0, upstream 23cec6a9fc, unmodified), prebuilt for sm_70 and imported
+(Apache-2.0, upstream 23cec6a9fc, with PLI Labs' exact mode added; its source
+is ``kernels/sparse_prefill``), built for sm_70 and imported
 by path from ``VLLM_V41_PREFILL_FUSED_SO``. One CTA per (query, 16 heads) reads
 its window rows (FP16) and compressed rows (packed FP4 E2M1 x E4M3/16, 288 B,
 the same record as ``kv_pack.unpack_c_row``) by row id, with WMMA QK / PV, FP32
@@ -28,23 +29,23 @@ staging buffer is NOT the test: host rows are max_len // ratio + 1, so the
 production store keeps a 1-row staging buffer that no index can reach.
 Invalid query rows get all ids -1 (output 0, as the gather path).
 
-Numerics (CONCBATCHOP1104 build, version 2): VLLM_V41_PREFILL_FUSED_MODE
+Numerics (build version 2): VLLM_V41_PREFILL_FUSED_MODE
 selects the kernel's softmax form. 2 (default) = production rounding: two passes,
 normalised P = exp(s - m) / l rounded to FP16 once, FP32 P.V, FP16 out, as
 ``attention_ops._attend_fused`` (only FP32 summation order differs). 0 = the
 upstream online softmax with P as FP16 hi + lo (closer to exact arithmetic,
-further from production: near-tie REJECT, combo-20261105T073446Z). 1 = online
+further from production: near-tie tokens change). 1 = online
 with P FP16. VLLM_V41_PREFILL_FUSED_FLAVOR (0..3) picks exp/div lowering (bit 0
 ex2.approx, bit 1 div.full, as Triton). Default off; knob on and a missing .so raise.
 
-Mode 3 (F1, build version 3) = BITWISE production. Measured on a one-card test host: production's cuBLAS QK and PV
+Mode 3 (build version 3) = BITWISE production. Measured on a V100: production's cuBLAS QK and PV
 are each ONE sequential HMMA chain (k ascending from a zero accumulator), and modes 0..2 split QK over 4 warps x 128
 dims, which is what moves the scores (only ~20% bit-equal). Mode 3 runs, per slice of SLICE3 tokens, the kernel's
 fwd_qk (a 4-warp pipeline that hands the FP32 accumulator from warp to warp, so each score is one chain over
 k = 0..511), then production's own Triton ``attention_ops._sink_softmax`` with production's arguments, then the
 kernel's fwd_pv (sequential over all W key slots, dead slots +0, FP16 round-to-nearest). FLAVOR is unused there.
 Production's passes are 64 tokens; cuBLAS picks a different kernel (another reduction order) for some LAST-pass
-sizes (measured, f1/nsweep.py: n = 1 for QK and PV at W 640 and 128, n <= 17 for PV at W 128). So mode 3 runs the
+sizes (measured: n = 1 for QK and PV at W 640 and 128, n <= 17 for PV at W 128). So mode 3 runs the
 fused kernels on the whole 64-token passes only and the final partial pass (T mod 64 tokens, if any) through
 production's own per-pass code (_production_pass: the same gather, torch.bmm, sink softmax, torch.bmm calls).
 The optional LAST60 path includes a 60-token final pass in the preceding slice on 4092-row, width-640
@@ -94,7 +95,7 @@ def extension() -> ModuleType:
     if getattr(module, "version", None) not in ((2, 3) if MODE < 3 else (3,)) or module.latent_dim != 512:
         raise ImportError(f"{path}: unexpected ds41_sparse_prefill build")
     _EXT.append(module)
-    # Activation line for the arm harness (ACT_GREP), once per worker.
+    # Activation line, once per worker.
     print(f"V4.1 prefill fused attention active ({path}; mode {MODE} flavor {FLAVOR})", flush=True)
     return module
 
@@ -173,9 +174,9 @@ def attend(
         if direct and (_HOT_TAIL or _PREFILL_IDS):
             if ring_rows != 256 or store.hot_rows[source] != hot.shape[0]:
                 raise ValueError("Incompatible resident attention rings")
-            from vllm.model_executor.kernels import v41k23
+            from vllm.model_executor.kernels import v41astra
 
-            v41k23.load()
+            v41astra.load()
             # For short prompts no whole pass uses the concatenated rows or IDs.
             if _HOT_TAIL and tokens < PASS:
                 from vllm.models.deepseek_v41 import attention_ops as ops
@@ -192,7 +193,7 @@ def attend(
         widx = torch.empty((tokens, 128), device=q.device, dtype=torch.int64)
         cidx = torch.empty((tokens, 512), device=q.device, dtype=torch.int64)
         unused = torch.empty((tokens, 640), device=q.device, dtype=torch.bool)
-        torch.ops.v41k23.setup_indices(
+        torch.ops.v41astra.setup_indices(
             positions, valid, topk, widx, cidx, unused, hot.shape[0], ratio,
         )
     else:
@@ -216,11 +217,11 @@ def attend(
         whole = tokens if include_tail else tokens - tokens % PASS
         if whole:
             if packed16 and (_PACKED_PREFILL or warp_pass or include_tail or banks):
-                from vllm.model_executor.kernels import v41k23
+                from vllm.model_executor.kernels import v41astra
 
-                v41k23.load()
+                v41astra.load()
                 if _PACKED_PREFILL:
-                    ext = torch.ops.v41k23
+                    ext = torch.ops.v41astra
             _attend_bitwise(ext, query[:whole], rows, widx[:whole], hot, cidx[:whole], attn_sink.contiguous(),
                             output[:whole], None if unused is None else unused[:whole],
                             warp_pass=warp_pass, include_tail=include_tail, banks=banks)
@@ -250,7 +251,7 @@ def _production_pass(first, q, positions, valid, attn_sink, window_ring, window_
     if packed is not None:
         store, source = packed
         if _HOT_TAIL and window == 128 and count == 512:
-            torch.ops.v41k23.gather_hot(
+            torch.ops.v41astra.gather_hot(
                 window_ring, window_values, positions, valid, topk, store.hot[source],
                 keys, unused, ratio, first, width,
             )
@@ -319,10 +320,10 @@ def _attend_bitwise(ext, query, rows, widx, hot, cidx, sink, output, unused=None
         wide = (include_tail and n == 1020) or (warp_pass and n in (960, 1024))
         bank_pass = banks and n in (960, 1020, 1024)
         if bank_pass:
-            torch.ops.v41k23.fwd_qk_banks(query[first:last], rows, widx[first:last], hot,
+            torch.ops.v41astra.fwd_qk_banks(query[first:last], rows, widx[first:last], hot,
                                              cidx[first:last], s)
         elif wide:
-            torch.ops.v41k23.fwd_qk_pass(query[first:last], rows, widx[first:last], hot,
+            torch.ops.v41astra.fwd_qk_pass(query[first:last], rows, widx[first:last], hot,
                                             cidx[first:last], s, warp_pass)
         else:
             ext.fwd_qk(query[first:last], rows, widx[first:last], hot, cidx[first:last], s)
@@ -338,10 +339,10 @@ def _attend_bitwise(ext, query, rows, widx, hot, cidx, sink, output, unused=None
             num_warps=4,
         )
         if bank_pass:
-            torch.ops.v41k23.fwd_pv_banks(p, rows, widx[first:last], hot, cidx[first:last],
+            torch.ops.v41astra.fwd_pv_banks(p, rows, widx[first:last], hot, cidx[first:last],
                                              output[first:last])
         elif wide:
-            torch.ops.v41k23.fwd_pv_pass(p, rows, widx[first:last], hot, cidx[first:last],
+            torch.ops.v41astra.fwd_pv_pass(p, rows, widx[first:last], hot, cidx[first:last],
                                             output[first:last], warp_pass)
         else:
             ext.fwd_pv(p, rows, widx[first:last], hot, cidx[first:last], output[first:last])

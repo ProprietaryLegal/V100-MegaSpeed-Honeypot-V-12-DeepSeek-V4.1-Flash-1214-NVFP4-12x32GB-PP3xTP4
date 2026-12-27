@@ -45,8 +45,9 @@ Experts = tuple[Tensor, Tensor, Tensor]
 def ops():
     """Load the library once. A missing or altered file fails the boot."""
     import vllm.model_executor.kernels as kernels
+    from vllm.model_executor.kernels.v41evict import build_of
 
-    path = Path(kernels.__file__).with_name("v41dk23_ops.so")
+    path = build_of(Path(kernels.__file__).with_name("v41dk23_ops.so"))
     expected = path.with_suffix(".sha256").read_text().split()[0]
     if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
         raise RuntimeError(f"V4.1 draft chain: library digest mismatch at {path}")

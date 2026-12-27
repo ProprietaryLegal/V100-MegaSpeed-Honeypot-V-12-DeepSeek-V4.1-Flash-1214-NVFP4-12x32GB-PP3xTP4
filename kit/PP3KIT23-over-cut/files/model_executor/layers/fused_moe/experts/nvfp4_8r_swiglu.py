@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NVFP4-8R decode SwiGLU in one Triton launch (plan 03 Part B, plan item 8.4).
+"""NVFP4-8R decode SwiGLU in one Triton launch.
 
 NativeV41Moe.forward's reference SwiGLU is a chain of torch ops on the w13
 output y13 fp16 [S, 1152] (gate in columns 0..575, up in 576..1151):

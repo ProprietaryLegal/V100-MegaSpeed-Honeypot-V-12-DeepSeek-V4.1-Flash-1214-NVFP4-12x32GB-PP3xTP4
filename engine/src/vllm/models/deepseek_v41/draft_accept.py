@@ -35,7 +35,20 @@ class ShardAccept:
         chunks = -(-count // CHUNK)
         self.scratch = torch.zeros(ROWS * chunks * 2, dtype=torch.int32, device=device)
         self.arrived = torch.zeros(1, dtype=torch.int32, device=device)
+        self._own_temperature, self._holds = torch.zeros(1, dtype=torch.float32, device=device), 0.0
         self.op.pick_reset(boxes[rank], BOX_BYTES)
+
+    def on_card(self, temperature: float) -> Tensor:
+        """VLLM_V41_ACCEPT_TEMP: the request's temperature in the card's own memory.
+
+        The sampler's tensor is host memory, and every thread of a check reads it: 94 us a
+        launch that takes 6 from card memory (MEASURED on one V100 board, 2026-12-24).
+        A launch of its own only when the value changes, in order on the check's stream.
+        """
+        if temperature != self._holds:
+            self._own_temperature.fill_(temperature)
+            self._holds = temperature
+        return self._own_temperature
 
     def __call__(self, logits: Tensor, temperature: Tensor, key: Tensor, positions: Tensor,
                  drafts: Tensor, width: int, dead: int = -1) -> tuple[Tensor, Tensor]:

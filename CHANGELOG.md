@@ -3,6 +3,12 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-27 — Three-stage serving update
+
+Added 25 CUDA library recipes, including optional variants, and 35 settings for prompt reading, writing and returning to chats. The stop script now checks worker manifests and the executor receipt. The saved-chat store ignores cache salt. Keep separate store directories for separate users who require isolation.
+
+The [48-case benchmark](docs/speed-1214.md) reports three runs per case. At 128K a single request wrote 329.8 tokens/s for code and 181.9 for prose. Four simultaneous requests lost throughput. Four cards ran at 200 W and eight at 185 W, compared with 185 W throughout on December 24.
+
 ## 2026-12-26: the model can be downloaded ready
 
 - The converted model, 415 GB, is on [Hugging Face](https://huggingface.co/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4). `scripts/install.sh`

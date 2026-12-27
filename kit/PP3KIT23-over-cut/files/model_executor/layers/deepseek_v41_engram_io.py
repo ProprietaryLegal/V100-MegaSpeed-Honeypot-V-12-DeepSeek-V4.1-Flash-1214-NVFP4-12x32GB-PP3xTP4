@@ -10,6 +10,7 @@ import socket
 import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import gguf
 import torch
@@ -21,6 +22,9 @@ from vllm.utils.shared_host import SharedHostArena
 from .quantization.gguf_expert_cache import _native
 from .quantization.gguf_shared_protocol import _fail_if, wait_shared_sequence
 from .v41_engram_reader import PATIENT, EngramTable, QuickEngramReader, ReaderWatch
+
+if TYPE_CHECKING:
+    from vllm.models.deepseek_v41.open6 import Open6
 
 
 @dataclass(frozen=True)
@@ -460,6 +464,8 @@ class HandedEngram:
     """Stands where SharedEngramIO does on a stage without a reader: the first
     stage hands the packed rows of one table with the residual."""
 
+    few: None = None
+
     def __init__(self, path: str, channel: int, device: torch.device) -> None:
         self.codec = engram_table_specs(path)[channel].codec
         self.channel = channel
@@ -486,6 +492,9 @@ class HandedEngram:
 
 
 class SharedEngramIO:
+    # VLLM_V41_OPEN6: how a round of at most six tokens asks for and takes its rows.
+    few: "Open6 | None" = None
+
     def __init__(self, path, max_tokens=2048, group=None, for_chunks=False):
         from .quantization.gguf_shared_storage import _join_shared_group
 
@@ -533,7 +542,7 @@ class SharedEngramIO:
                 self.data = None
 
 
-# NVFP4-8R P4 arm 2: the checkpoint's MXFP4 Engram table in the reader's
+# NVFP4-8R: the checkpoint's MXFP4 Engram table in the reader's
 # 144-byte row (128 code bytes | 8 E8M0 scales | 8 zero bytes), dequantized on
 # the GPU. Same row size as IQ4_NL, so the node reader and shared buffers are
 # unchanged; only the table file and the row decoder differ.

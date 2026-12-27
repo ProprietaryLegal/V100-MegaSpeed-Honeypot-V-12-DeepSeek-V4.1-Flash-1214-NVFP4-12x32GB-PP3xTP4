@@ -43,7 +43,7 @@ logger = init_logger(__name__)
 
 
 def record_two_tier_digest(plan) -> str:
-    """VLLM_V41_STORE fingerprint (item 1 RULE.md Amendment 23): this worker's
+    """VLLM_V41_STORE fingerprint: this worker's
     two-tier stage plan as a tier digest, recorded where the store's boot
     reads it (``nvfp4_8r_tiers.LOADED_DIGEST``). It is the sha256 of the
     stage's tier arrays in layer order (HOT on the card, HOST from host RAM),
@@ -92,7 +92,7 @@ class GGUFModelLoader(BaseModelLoader):
             )
         # NVFP4-8R: routed experts come from native packs, parsed once here.
         self.nvfp4_8r = nvfp4_8r_native.NativePackConfig.from_extra(extra)
-        # Three-tier residency (plan 01): {layer: {w1|w3|w2: raw GGUF name}} of
+        # Three-tier residency: {layer: {w1|w3|w2: raw GGUF name}} of
         # this stage's routed experts, kept when load_model drops them.
         self._nvfp4_iq_names: dict[int, dict[str, str]] = {}
         self.multimodal_weights: GGUFMultiModalWeights | None = None
@@ -119,7 +119,7 @@ class GGUFModelLoader(BaseModelLoader):
     ) -> None:
         """Native routed experts for this stage's TP rank, sized to the HBM
         actually free after dense weights load and post-process.
-        ``prefill_tokens`` is the prefill route group (plan 04 part B)."""
+        ``prefill_tokens`` is the prefill route group."""
         from vllm.model_executor.layers.fused_moe.experts import (
             nvfp4_8r_native,
             nvfp4_8r_tiers,
@@ -186,7 +186,7 @@ class GGUFModelLoader(BaseModelLoader):
                 cold_total += len(cold)
                 if envs.VLLM_V41_LOAD_AHEAD:
                     # Else the next layer's sets are cut out of this layer's upload buffers, and what is left of each
-                    # buffer stays on the card for good: about 430 MiB a card (allocator model).
+                    # buffer stays on the card for good: about 430 MiB a card (by a model of the allocator).
                     torch.cuda.empty_cache()
         torch.cuda.synchronize(device)
         logger.info(
@@ -206,10 +206,10 @@ class GGUFModelLoader(BaseModelLoader):
     def _attach_nvfp4_8r_tiers(
         self, cfg, layers, device, free: int, prefill_tokens: int
     ) -> None:
-        """Three-tier residency (plan 01): HOT native and WARM IQ records in
+        """Three-tier residency: HOT native and WARM IQ records in
         HBM, every non-HOT native record in host RAM. The stage's four TP
         ranks run this together; its group calls are collectives. With
-        nvfp4_8r_prefill_warm iq (plan 04 part B) the card also holds
+        nvfp4_8r_prefill_warm iq the card also holds
         production's IQ prefill workspace, taken out of the record budget."""
         from vllm.distributed import get_tp_group
         from vllm.model_executor.layers.fused_moe.experts import (

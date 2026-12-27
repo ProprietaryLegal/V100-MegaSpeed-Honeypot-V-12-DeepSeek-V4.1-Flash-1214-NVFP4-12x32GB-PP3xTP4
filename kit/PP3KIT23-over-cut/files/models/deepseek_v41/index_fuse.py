@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""VLLM_V41_INDEX_FUSE (indexer1103): fused SM70 prefill index scores.
+"""VLLM_V41_INDEX_FUSE: fused SM70 prefill index scores.
 
 The prefill indexer (``attention_ops.select_packed_positions`` ->
 ``select_compressed_positions``) scores each all-reduce tile of R query rows

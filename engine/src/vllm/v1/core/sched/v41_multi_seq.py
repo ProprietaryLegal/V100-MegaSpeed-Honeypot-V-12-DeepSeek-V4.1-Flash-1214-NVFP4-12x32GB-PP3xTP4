@@ -191,6 +191,16 @@ RING_WINDOW = 127
 SKIP_CONE = RING_WINDOW * 18
 
 
+# VLLM_V41_ROUND_AHEAD: the rows of a decode round, one token and five drafts.
+ROUND_ROWS = 6
+
+
+def ring_rows_ahead() -> int:
+    """VLLM_V41_ROUND_AHEAD: how many ring rows past a round's end the next
+    round may have written before it was taken back."""
+    return 0 if envs.VLLM_V41_ROUND_AHEAD == "0" else ROUND_ROWS
+
+
 def snapshot_hit_requested() -> bool:
     """Unset or 0: off; 1: on; anything else is an error."""
     value = os.environ.get(SNAPSHOT_HIT_KNOB, "").strip()
@@ -257,7 +267,7 @@ TURN_CHUNK_GRAIN = 64
 TURN_CHUNK_MIN_TURN = 2048
 # VLLM_V41_PP_SHORT_TURN=n (0: off): a request that begins with SHORT_TURN_MIN to
 # 2,047 rows is cut into n chunks as well. The step costs above are
-# of an earlier build. MEASURED since (130,000 tokens of context, profiler on): an 877-row
+# of an earlier build. MEASURED since (130,000 tokens of context, profiler on): a roughly 900-row
 # step keeps the cards of the three stages busy for 159 / 156 / 144 ms, a 32-row
 # step for 28 / 25 / 26 ms, so two steps of half the rows overlap to advantage.
 # Under SHORT_TURN_MIN the host's launches (about 1,050 a step) set the time.
@@ -549,11 +559,14 @@ class RingTrack:
     ``skip_rows``: VLLM_V41_PREFILL_SKIP_ROWS. A forward that the skip rule
     may skip (it ends ``skip_rows`` or more before the prompt's end) leaves no
     exact row before ``its end + SKIP_CONE``, whether or not a worker skipped.
+
+    ``ahead``: ring_rows_ahead(). The round behind a decode forward may have run
+    on the first stage and been taken back; what it wrote counts everywhere.
     """
 
-    __slots__ = ("skip_rows", "lo", "end", "snap_lo", "snap_end")
+    __slots__ = ("skip_rows", "ahead", "lo", "end", "snap_lo", "snap_end")
 
-    def __init__(self, skip_rows: int = 0) -> None:
+    def __init__(self, skip_rows: int = 0, ahead: int = 0) -> None:
         if skip_rows < 0 or 0 < skip_rows < SKIP_CONE + RING_ROWS:
             # the rows at a prompt's end must be exact again
             raise ValueError(
@@ -561,6 +574,7 @@ class RingTrack:
                 f"{SKIP_CONE + RING_ROWS})"
             )
         self.skip_rows = skip_rows
+        self.ahead = ahead
         self.lo = 0
         self.end = 0
         self.snap_lo = 0
@@ -645,7 +659,8 @@ class RingTrack:
                 f"the slot's rings end at {self.end}"
             )
         self.end = start + rows
-        self.lo = max(self.lo, self.end - RING_ROWS)
+        written = self.end + (self.ahead if start >= prompt_len else 0)
+        self.lo = max(self.lo, written - RING_ROWS)
         if self.skip_rows > 0 and self.end <= prompt_len - self.skip_rows:
             self.lo = max(self.lo, self.end + SKIP_CONE)
         if self.end != prompt_len:
@@ -1338,7 +1353,9 @@ class V41SlotTable:
         # VLLM_V41_SNAPSHOT_HIT: off, the table decides and records as before.
         self.snapshot_hits = snapshot_hits
         # Per slot: the positions its rings and its snapshot hold.
-        self.rings: list[RingTrack] = [RingTrack(skip_rows) for _ in range(num_slots)]
+        self.rings: list[RingTrack] = [
+            RingTrack(skip_rows, ring_rows_ahead()) for _ in range(num_slots)
+        ]
         # Per slot: the prompt its snapshot ends (None with rings[k].snap_end -1).
         self.snap_tokens: list[list[int] | None] = [None] * num_slots
         # Per slot: the prompt length of records[k] (None with it).

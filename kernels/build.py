@@ -160,6 +160,23 @@ def build(lib: Library, place: Place) -> str:
            "MAX_JOBS": "1", "PATH": f"{Path(sys.executable).parent}:{cuda / 'bin'}:{os.environ['PATH']}"}
     sources, defines = [str(src / s) for s in lib.sources], [f"-D{d}" for d in lib.define]
     match lib.build:
+        case "recipe":
+            for key in ("EVICT", "PLAN", "FLAGS", "STAMPS", "CHOOSE", "PER"):
+                env.pop(key, None)
+            env["PYTHON"] = sys.executable
+            if lib.name.endswith("_evict"):
+                env["EVICT"] = "1"
+            args = ["bash", str(src / "build.sh"), str(out)]
+            if lib.name.startswith("v41pf25_"):
+                args.append(lib.name.split("_")[1])
+            elif lib.name == "v41plan6":
+                env["PLAN"] = "1"
+            elif lib.name.startswith("v41unit6"):
+                env["CHOOSE"] = "v41unit6"
+                args.extend([str(src.parent), "v41unit6"])
+            run(args, log, env)
+            if library.with_suffix(".sha256").read_text().strip() != sha256(library):
+                raise SystemExit(f"Digest mismatch for {lib.name}")
         case "nvcc":
             run([str(cuda / "bin/nvcc"), "-ccbin=g++-13", *(lib.cuda_flags or NVCC_FLAGS), *defines, f"-I{src}", *sources, "-o", str(library)], log, env)
         case "torch" | "torch-module":

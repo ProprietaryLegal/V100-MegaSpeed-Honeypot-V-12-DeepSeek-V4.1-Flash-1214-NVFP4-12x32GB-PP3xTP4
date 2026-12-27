@@ -188,7 +188,7 @@ class SchedulerStats:
     kv_cache_eviction_events: list[KVCacheEvictionEvent] = field(default_factory=list)
 
     spec_decoding_stats: SpecDecodingStats | None = None
-    # draft-checking item 2a (VLLM_DSPARK_CUT_MODE shadow/on): the cut's
+    # DSpark cut (VLLM_DSPARK_CUT_MODE shadow/on): the cut's
     # tables, rounds and host wait (dspark_cut_stats.CutStats.snapshot); None off.
     dspark_cut: dict[str, Any] | None = None
     kv_connector_stats: dict[str, Any] | None = None
@@ -200,7 +200,7 @@ class SchedulerStats:
 
     perf_stats: PerfStats | None = None
 
-    # VLLM_V41_STORE (item 5): entries and bytes by kind and tier, hits,
+    # VLLM_V41_STORE: entries and bytes by kind and tier, hits,
     # refusals by reason, pins refused; None with the store off.
     v41_store: dict[str, Any] | None = None
 

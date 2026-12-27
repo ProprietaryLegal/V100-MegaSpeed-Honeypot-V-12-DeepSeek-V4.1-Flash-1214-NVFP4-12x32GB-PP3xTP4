@@ -58,7 +58,8 @@ p = [(a, b) for a in range(12) for b in range(12) if a != b and (how[c[a], c[b]]
 print(",".join(f"{a}:{b}" for a, b in p))
 P
 )
-    if said=$(env -u LD_LIBRARY_PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$cards" timeout 120 "$PY" -I "$ROOT/scripts/links.py" "$pairs" 2>&1); then ok "the cards hand each other data undamaged ($(tr ',' '\n' <<< "$pairs" | wc -l) pairs)"
+    devices=$(visible_devices "$cards")
+    if said=$(env -u LD_LIBRARY_PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$devices" timeout 120 "$PY" -I "$ROOT/scripts/links.py" "$pairs" 2>&1); then ok "the cards hand each other data undamaged ($(tr ',' '\n' <<< "$pairs" | wc -l) pairs)"
     else
       status=$?; last=$(grep -E '^[0-9]+:[0-9]+$' <<< "$said" | tail -1) || die "the copy test between the cards could not begin: $([ "$status" = 124 ] && echo "no answer after two minutes" || tail -1 <<< "$said")"
       IFS=, read -ra list <<< "$cards"; a=${list[${last%:*}]} b=${list[${last#*:}]}

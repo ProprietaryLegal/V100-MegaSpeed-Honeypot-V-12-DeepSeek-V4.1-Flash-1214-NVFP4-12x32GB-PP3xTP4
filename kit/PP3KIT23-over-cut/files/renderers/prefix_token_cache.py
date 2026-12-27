@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """VLLM_V41_PREFIX_TOKEN_CACHE: tokenize only the new part of a prompt that continues an earlier one.
 
-A grown chat's next request renders to the previous prompt's text with its end changed (in the build's own use nearly every
-request begins with the whole previous message list). Today the API server tokenizes the whole text again: about
-2.4 us per token on one host core (the build's own tokenizer: 304 ms for a 129,597-token prompt), 90 % of what
+A grown chat's next request renders to the previous prompt's text with its end changed (an agent's
+requests nearly always begin with the whole previous message list). Without this switch
+the API server tokenizes the whole text again: about
+2.4 us per token on one core (304 ms for a 129,597-token prompt), 90 % of what
 a turn waits for before the scheduler sees it.
 
 THE RULE. A cut is usable only at an added (special) token S whose COMPLETE string lies inside the common prefix of
@@ -20,8 +21,8 @@ ids(new) == ids(old)[:t] + encode(new[c:]), t the index of S's id in the cached 
      text: the pieces before c, hence their ids, are the same in both; the full encode of new splits at c.
   4. Each piece is pre-tokenized alone (ByteLevel without a prefix space; no state crosses a split), so
      encode(new[c:]) equals the tail of encode(new) from S on.
-The earlier rule (front.patch, front2.patch) took a cut whose START lay in the common prefix; the new text need not
-have S there ('test<think>one' then 'testing'): wrong ids, sometimes of equal length (found by an independent review, item A5).
+An earlier rule took a cut whose START lay in the common prefix; the new text need not
+have S there ('test<think>one' then 'testing'): wrong ids, sometimes of equal length.
 
 Values: unset or 0 = off (today's path); 1 = on; verify = on, and every served request is checked against a full
 tokenization with the call's own arguments (the full one is returned; a DIFFERENT result is evicted, so it never
@@ -54,7 +55,7 @@ from vllm.logger import init_logger
 logger = init_logger(__name__)
 
 KNOB = "VLLM_V41_PREFIX_TOKEN_CACHE"
-ENTRIES = 8          # conversation chains kept: four slots' chats and the side conversations beside them
+ENTRIES = 8          # conversation chains kept: four slots' chats and others beside them
 MIN_REUSE = 1024     # tokens: a shorter shared part (every prompt opens with the same few tokens) is a miss
 SUMMARY_EVERY = 100  # requests between two summary lines
 
@@ -128,7 +129,7 @@ def check_tokenizer_json(spec: dict) -> list[str]:
 
 def _trie_regex(words: Sequence[str]) -> str:
     """One regex matching any of the words, built as a trie (2.4 ms against 7.1 ms for a plain alternation of the
-    1,283 added tokens over 500,000 characters, one host core). With no word a prefix of another (check_tokenizer_json),
+    1,283 added tokens over 500,000 characters). With no word a prefix of another (check_tokenizer_json),
     a match is the unique word at that position, as the tokenizer's leftmost-longest matcher finds it."""
     root: dict = {}
     for w in words:

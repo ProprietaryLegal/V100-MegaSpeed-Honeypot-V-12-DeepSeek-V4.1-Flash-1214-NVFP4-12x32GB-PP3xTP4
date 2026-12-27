@@ -13,6 +13,9 @@ A card has few hardware queues, and two streams may share one: a landing that wa
 would hold up the rounds behind it. So ``poll`` lets a chunk land only when its bytes begin to move, which the sender's copy stream
 says in a word of its own. ``take`` lands at once: its board has nothing to do before the chunk.
 
+A turn with nobody beside it may leave in parts (VLLM_V41_PP_EARLY, early_rows.py): ``departure`` lets the forward open the
+hand-off, whose header then goes out first, and ``departed`` closes it. ``take`` hands the parts to the model as they land.
+
 The header (number, rows, digest of the schedule) lies in the host memory the two ends of a rail share, not in a message: a message
 would be matched in the order of the calls, with the rounds' headers, and a look at one does not say whether it has come.
 """
@@ -21,15 +24,19 @@ from __future__ import annotations
 
 import ctypes as ct
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from math import prod
 from typing import Final
 
 import torch
 
+from vllm import envs
 from vllm.logger import init_logger
+from vllm.models.deepseek_v41 import early_rows
 from vllm.sequence import IntermediateTensors
 from vllm.v1.core.sched.output import SchedulerOutput
-from vllm.v1.worker.gpu.v41_bulk import _ALIGN, _BETWEEN_CARDS, MOVING, BulkSend, BulkTake, Moved, _checked, slot_bytes
+from vllm.v1.worker.gpu.v41_bulk import _ALIGN, _BETWEEN_CARDS, MOVING, BulkSend, BulkTake, Moved, PartsOut, _checked, slot_bytes
 from vllm.v1.worker.gpu.v41_hop import WAIT_SECONDS, HostBlock
 from vllm.v1.worker.gpu.v41_pp_handoff import (
     ForwardStep,
@@ -105,6 +112,25 @@ class Landing:
     payload: Payload
 
 
+@dataclass(frozen=True)
+class LandingInParts:
+    step: ForwardStep
+    parts: list[early_rows.Part]
+
+
+@dataclass(frozen=True)
+class OpenParts:
+    """The sender's hand-off between its header and its last part."""
+
+    step: ForwardStep
+    departing: early_rows.Departing
+    out: PartsOut
+
+
+def _part_sizes(rows: int, rank: int, width: int) -> list[list[int]]:
+    return [[prod(shape) * dtype.itemsize for shape, dtype in group] for group in early_rows.stages(rows, rank, width)]
+
+
 def _sizes(step: ForwardStep, fields: tuple[TensorField, ...], cards: int) -> list[int]:
     return [torch.Size(f.shape(step)).numel() * f.dtype.itemsize // cards for f in fields]
 
@@ -120,7 +146,8 @@ class ChunkHandoff:
         self.tp, self.device = tp, rounds.device
         most = ForwardStep(0, max_rows, 0)
         self.sent = self.taken = 0
-        self.incoming: Nothing | Expected | Landing = Nothing()
+        self.incoming: Nothing | Expected | Landing | LandingInParts = Nothing()
+        self.open: OpenParts | None = None
         self.bulk_take: BulkTake | None = None
         self.bulk_send: BulkSend | None = None
         self.moved: Moved | None = None
@@ -135,6 +162,9 @@ class ChunkHandoff:
             if own_copy:
                 room = slot_bytes(_sizes(most, rounds.send_schema, tp.world_size))
                 self.own = torch.empty(room, dtype=torch.uint8, device=self.device)
+        self.early = envs.VLLM_V41_PP_EARLY
+        self.early_send = self._goes_early(self.bulk_send, rounds.send_schema)
+        self.early_take = self._goes_early(self.bulk_take, rounds.receive_schema)
         logger.info(
             "chunk hand-off of lane %s active (stage %d, TP rank %d, %d rows, landing %d MiB, own copy %d MiB)",
             lane, me, tp.rank_in_group, max_rows,
@@ -148,7 +178,55 @@ class ChunkHandoff:
             raise RuntimeError(f"lane {self.lane}: chunk {number} has {0 if step is None else step.rows} rows, needs more than 8")
         return step
 
+    def _goes_early(self, end: BulkSend | BulkTake | None, fields: tuple[TensorField, ...]) -> bool:
+        """This rail may carry a turn in parts: it goes by the host and hands on the residual and a mirrored source."""
+        if self.early == "0" or end is None or tuple(f.name for f in fields) != early_rows.SENDS:
+            return False
+        if end.direct:
+            raise ValueError(f"{early_rows.SWITCH}={self.early}: this rail goes from card to card, a hand-off in parts goes by the host")
+        self.width = fields[0].tail[-1]
+        most = sum(map(slot_bytes, _part_sizes(early_rows.MAX_ROWS, 0, self.width)))
+        if most > end.room:
+            raise ValueError(f"{early_rows.SWITCH}: {most} bytes, the landing buffer holds {end.room}")
+        logger.info(
+            "%s=%s active (stage %d, TP rank %d): a lone turn of %d to %d rows %s in parts, the outputs of %d half layers last",
+            early_rows.SWITCH, self.early, self.rounds.pp.rank_in_group, self.tp.rank_in_group, early_rows.MIN_ROWS,
+            early_rows.MAX_ROWS, "leaves" if isinstance(end, BulkSend) else "arrives", early_rows.OUTPUTS,
+        )
+        return True
+
     # --- the board that sends
+
+    def departure(self, schedule: SchedulerOutput) -> Callable[[int], early_rows.Departing] | None:
+        """For the model: opens this chunk's hand-off in parts, once its forward knows that it runs whole. None: it cannot."""
+        step = self._step(self.sent + 1, schedule)
+        if not self.early_send or not early_rows.carries(step.rows):
+            return None
+
+        def depart(rows: int) -> early_rows.Departing:
+            assert self.bulk_send is not None
+            if rows != step.rows or self.open is not None:
+                raise RuntimeError(f"lane {self.lane}: chunk {step.ordinal} of {step.rows} rows, a forward of {rows} (open: {self.open})")
+            rank = self.tp.rank_in_group
+            self.headers_out.write(step.control(Payload.EARLY))
+            out = self.bulk_send.in_parts(_part_sizes(rows, rank, self.width))
+            departing = early_rows.Departing(rows, rank, self.width, out, self.early == "check")
+            self.open = OpenParts(step, departing, out)
+            return departing
+
+        return depart
+
+    def departed(self, schedule: SchedulerOutput, output: IntermediateTensors) -> None:
+        """In place of ``send``, behind a forward that opened its hand-off."""
+        assert self.open is not None
+        opened, self.open = self.open, None
+        self.moved = opened.out.done()
+        self.moved.wait()  # the board's stream: then the copies' memory may be used again. No other chat waits for this board
+        self.sent = opened.step.ordinal
+        if opened.departing.twice:
+            self.send(schedule, output)
+        elif not isinstance(output, early_rows.Departed):
+            raise RuntimeError(f"lane {self.lane}: chunk {self.sent} left in parts and its forward gave {type(output).__name__}")
 
     def send(self, schedule: SchedulerOutput, output: IntermediateTensors) -> None:
         """Right behind the chunk's last part, on its stream. Rounds launched after it never wait for the copy when the lane has a
@@ -208,15 +286,41 @@ class ChunkHandoff:
 
     def _land(self, step: ForwardStep, header: torch.Tensor) -> None:
         assert self.bulk_take is not None
-        payload = step.check_control(header, allow_mirror=self.rounds.receive_mirror)
+        payload = step.check_control(header, allow_mirror=self.rounds.receive_mirror, allow_early=self.early_take)
+        if payload is Payload.EARLY:
+            self.incoming = LandingInParts(step, self._land_in_parts(step.rows))
+            return
         self.bulk_take.land(_sizes(step, self._fields(payload), self.tp.world_size))
         self.incoming = Landing(step, payload)
+
+    def _land_in_parts(self, rows: int) -> list[early_rows.Part]:
+        assert self.bulk_take is not None
+        rank = self.tp.rank_in_group
+        fields = early_rows.stages(rows, rank, self.width)
+        return [
+            early_rows.Part(landed, [raw.view(dtype).view(shape) for raw, (shape, dtype) in zip(raws, group, strict=True)])
+            for (landed, raws), group in zip(self.bulk_take.in_parts(_part_sizes(rows, rank, self.width)), fields, strict=True)
+        ]
+
+    def _compare(self, schedule: SchedulerOutput, rows: int, mine: dict[str, torch.Tensor]) -> None:
+        """VLLM_V41_PP_EARLY=check: the same chunk, sent the ordinary way right behind its parts."""
+        self.incoming = Expected(self._step(self.taken + 1, schedule))
+        whole = self.take(schedule)
+        assert isinstance(whole, ChunkInput)
+        part = early_rows.own_rows(rows, self.tp.rank_in_group)
+        wrong = {
+            name: int((t.contiguous().view(torch.uint8) ^ whole[name][part].contiguous().view(torch.uint8)).count_nonzero())
+            for name, t in mine.items()
+        }
+        if any(wrong.values()):
+            raise RuntimeError(f"{early_rows.SWITCH}=check: {rows} rows, bytes that differ from the ordinary hand-off: {wrong}")
+        logger.info("%s=check: %d rows, 0 bytes differ from the ordinary hand-off", early_rows.SWITCH, rows)
 
     def _fields(self, payload: Payload) -> tuple[TensorField, ...]:
         return self.rounds.receive_schema[1:] if payload is Payload.MIRROR else self.rounds.receive_schema
 
-    def take(self, schedule: SchedulerOutput) -> ChunkInput:
-        """The chunk's tensors, whole on every card of the board, in the order of the caller's stream."""
+    def take(self, schedule: SchedulerOutput) -> ChunkInput | early_rows.Announced:
+        """The chunk's tensors, whole on every card of the board, in the order of the caller's stream; or what comes in parts."""
         assert self.bulk_take is not None
         until = time.monotonic() + WAIT_SECONDS
         while isinstance(self.incoming, Expected):
@@ -227,9 +331,15 @@ class ChunkHandoff:
                 time.sleep(20e-6)
         if isinstance(self.incoming, Nothing):
             raise RuntimeError(f"lane {self.lane}: a chunk begins that was not expected")
-        step, payload = self.incoming.step, self.incoming.payload
+        step = self.incoming.step
         if self._step(step.ordinal, schedule) != step:
             raise RuntimeError(f"lane {self.lane}: chunk {step.ordinal} landed, another one begins")
+        if isinstance(self.incoming, LandingInParts):
+            first, *outputs = self.incoming.parts
+            self.incoming, self.taken = Nothing(), step.ordinal
+            check = (lambda mine: self._compare(schedule, step.rows, mine)) if self.early == "check" else None
+            return early_rows.Announced(early_rows.Arriving(step.rows, first, outputs, self.bulk_take.release, check))
+        payload = self.incoming.payload
         fields = self._fields(payload)
         shards = [
             torch.empty(torch.Size(f.shape(step)).numel() // self.tp.world_size, dtype=f.dtype, device=self.device)

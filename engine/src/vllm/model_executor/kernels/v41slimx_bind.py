@@ -12,6 +12,7 @@ import torch
 from torch import Tensor
 
 from vllm.logger import init_logger
+from vllm.model_executor.kernels import v41evict
 
 logger = init_logger(__name__)
 SLOTS, EXPERTS = 36, 384
@@ -27,7 +28,7 @@ def load(path: Path) -> ct.CDLL:
 
 @cache
 def _library() -> ct.CDLL:
-    path = Path(__file__).with_name("v41slimx.so")
+    path = v41evict.build_of(Path(__file__).with_name("v41slimx.so"))
     if hashlib.sha256(path.read_bytes()).hexdigest() != path.with_suffix(".sha256").read_text().strip():
         raise RuntimeError(f"v41slimx digest mismatch at {path}")
     return load(path)

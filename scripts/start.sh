@@ -27,6 +27,9 @@ answers() {  # wait until process $pid answers; with five stages, look also whet
     sleep 3
   done
   waited=$((SECONDS - from))
+  if [ -z "$five" ]; then
+    "$PY" -IB "$ROOT/scripts/check_workers.py" boot "$log" "$pid" "$ROOT/config/engine.env" || die "worker checks failed. Inspect $log and run scripts/stop.sh"
+  fi
   [ -z "$five" ] || "$PY" -I "$option/check_cores.py" "$log" 20 || { bash "$ROOT/scripts/stop.sh"; die "a worker would compute with another card size, so the server was ended again; its log: $log"; }
 }
 # What the server is made of. A running one is the right one only if all of this is still the same.
@@ -45,7 +48,8 @@ mkdir -p "$run"
 printf '%s\n' "$text" > "$run/serve.yaml"; printf '%s\n' "$made_of" > "$run/made-of"
 
 [ -f "$log" ] && mv "$log" "$log.before"
-export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=$cards
+devices=$(visible_devices "$cards")
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=$devices
 told=()
 if [ -n "$five" ]; then
   # Two workers share a card there, under NVIDIA's MPS service. The page of the option says why each of these lines is needed.
@@ -63,7 +67,7 @@ cd "$run"  # Python looks for vllm in the current folder first, and engine/src h
 setsid bash "$ROOT/scripts/engine_env.sh" ${told[@]+"${told[@]}"} "$PY" -m vllm.entrypoints.openai.api_server --config "$run/serve.yaml" > "$log" 2>&1 < /dev/null &
 pid=$!; echo "$pid" > "$pidfile"
 say "cards $cards, process $pid, log $log"
-say "loading; the first start reads 300 GB from the drive. Ctrl-C ends the server again"
+say "loading; the first start reads 300 GB from the drive. if interrupted, wait for readiness and run scripts/stop.sh"
 trap 'trap - INT; echo; bash "$ROOT/scripts/stop.sh"; exit 130' INT
 answers
 say "ready after $waited s: http://$HOST:$PORT/v1, model $SERVED_MODEL_NAME. Try it: scripts/smoke.sh"

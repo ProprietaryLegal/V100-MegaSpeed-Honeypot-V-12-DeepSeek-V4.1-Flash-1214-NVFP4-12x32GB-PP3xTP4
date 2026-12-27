@@ -371,6 +371,16 @@ def _dir_sizes(path: str | None) -> dict[str, int] | None:
     }
 
 
+def twice_files(folder: Path) -> dict[str, str]:
+    """The think-twice add-on by its content: a folder may keep its name and hold another one,
+    and the windows of a saved chat hold rows of the add-on that made them."""
+    return {
+        f"twice/{path.relative_to(folder)}": file_sha256(path)
+        for path in sorted(folder.rglob("*"))
+        if path.suffix in (".json", ".safetensors")
+    }
+
+
 def fingerprint_inputs(
     vllm_config, tier_digests: Mapping[str, str], environ: Mapping[str, str] = os.environ
 ) -> dict:
@@ -389,6 +399,8 @@ def fingerprint_inputs(
     for key in ("nvfp4_8r_tally", nvfp4_8r_tiers.TIER_MAP_KEY):
         if extra.get(key):
             files[key] = file_sha256(Path(extra[key]))
+    if environ.get("VLLM_V41_TWICE"):
+        files.update(twice_files(Path(environ["VLLM_V41_TWICE"])))
     if extra.get("nvfp4_8r_packs"):
         files["nvfp4_8r_packs/manifest.json"] = file_sha256(
             Path(extra["nvfp4_8r_packs"]) / "manifest.json"

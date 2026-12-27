@@ -50,6 +50,23 @@ def _step_angles(positions, window, compressed, out, LENGTH, ROWS: tl.constexpr)
 
 
 @triton.jit
+def _step_angles_before(positions, window, compressed, out, LENGTH, ROWS: tl.constexpr):
+    # _step_angles for the six rows of a round, and in row 6 the position before its first: where the round
+    # finishes a pair that the one before it began, the key of both turns by the first of the two.
+    token, base = tl.program_id(0), tl.program_id(1)
+    position = tl.load(positions + token % 6).to(tl.int64)
+    if token == 6:
+        position = tl.maximum(position - 1, 0)
+    if base == 0:
+        c, s = _row_angles(window, position, LENGTH)
+    else:
+        c, s = _row_angles(compressed, position, LENGTH)
+    to = out + (base * ROWS + token) * 64 + tl.arange(0, 32)
+    tl.store(to, c)
+    tl.store(to + 32, s)
+
+
+@triton.jit
 def _turn(x, angles, HEADS: tl.constexpr, D: tl.constexpr):
     # quant_rope._rotate without its copy of the columns that do not turn: one
     # program turns the last 64 columns of all heads of a row in place.
@@ -66,9 +83,12 @@ def _turn(x, angles, HEADS: tl.constexpr, D: tl.constexpr):
 
 
 class StepRope:
-    """The rows of the step in flight. The address holds for the process's life."""
+    """The rows of the step in flight. The address holds for the process's life.
 
-    def __init__(self, device: torch.device) -> None:
+    ``before``: a step of six rows also writes row 6, the position before its first (VLLM_V41_KEYS6)."""
+
+    def __init__(self, device: torch.device, before: bool = False) -> None:
+        self.before = before
         self.angles = torch.zeros(2, STEP_ROWS, STEP_COLS, dtype=torch.float32, device=device)
 
     def fill(self, positions: torch.Tensor, window: torch.Tensor, compressed: torch.Tensor) -> torch.Tensor:
@@ -84,7 +104,8 @@ class StepRope:
         for table in (window, compressed):
             if table.shape != window.shape or table.shape[1] != STEP_COLS or table.dtype != torch.float32:
                 raise ValueError("VLLM_V41_STEP_ROPE takes the two FP32 rope tables")
-        _step_angles[(rows, 2)](
+        write, launches = (_step_angles_before, 7) if self.before and rows == 6 else (_step_angles, rows)
+        write[(launches, 2)](
             positions, window, compressed, self.angles, window.shape[0] - 1,
             ROWS=STEP_ROWS, num_warps=1, enable_fp_fusion=False,
         )

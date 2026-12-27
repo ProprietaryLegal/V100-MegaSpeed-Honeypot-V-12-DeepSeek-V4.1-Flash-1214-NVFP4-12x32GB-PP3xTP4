@@ -876,6 +876,13 @@ class NativeV41Moe:
             from vllm.model_executor.kernels import v41slimx_bind
 
             v41slimx_bind._library()  # a missing or changed library stops the boot
+        self.act_in_w2 = envs.VLLM_V41_ACT6
+        if self.act_in_w2:
+            if not (self.slim_six and self.act6):
+                raise ValueError("VLLM_V41_ACT6 requires VLLM_V41_SLIM_EXPERTS6 and VLLM_V41_SWIGLU6")
+            from vllm.model_executor.kernels import v41act6_bind
+
+            v41act6_bind.library()
         if (self.tile_decode or self.tile_prefill or self.expert_panels
                 or self.w13_k64 or self.reduce_prefill or self.six_w13 or self.six_w2 or self.act6 or self.act_prefill):
             if (experts.layout is not Layout.PACKED or experts.num_slots != NUM_EXPERTS
@@ -1061,7 +1068,7 @@ class NativeV41Moe:
         it (a three-tier layer with the fused tail) and None otherwise)."""
         if (made := self.planned) is not None:
             if topk_ids.data_ptr() != made.experts.data_ptr():
-                raise RuntimeError("VLLM_V41_ROUTE4: the plan belongs to other experts")
+                raise RuntimeError("VLLM_V41_ROUTE4, VLLM_V41_PLAN6: the plan belongs to other experts")
             return [(self.experts, made.perm, made.groups, made.starts)], None
         if self._planner is not None:
             if self.group6 and topk_ids.shape == (6, TOP_K):
@@ -1122,6 +1129,7 @@ class NativeV41Moe:
         tiled = self.tile_decode and m >= 6
         # Each launch writes only the slot rows of its own groups.
         slim_six = self.slim_six and m == 6
+        act_in_w2 = slim_six and self.act_in_w2
         if slim_six:
             from vllm.model_executor.kernels.v41slimx_bind import six
         for e, perm, gids, goff in launches:
@@ -1136,7 +1144,9 @@ class NativeV41Moe:
                     x, e.q13, e.s13, e.g1, perm, gids, goff, TOP_K, y13, False, m,
                     self.split13, 1, int(e.order),
                 )
-        if self.act6 and m == 6:
+        if act_in_w2:
+            pass
+        elif self.act6 and m == 6:
             torch.ops.v41tiles.swiglu(y13, inter)
         elif self._swiglu_kernel is not None:
             self._swiglu_kernel(y13, inter)
@@ -1144,7 +1154,12 @@ class NativeV41Moe:
             g = y13[:, :TP_INTER].float().clamp(max=SWIGLU_LIMIT)
             u = y13[:, TP_INTER:].float().clamp(-SWIGLU_LIMIT, SWIGLU_LIMIT)
             inter[:, :TP_INTER].copy_(torch.nn.functional.silu(g) * u)
-        if slim_six:
+        if act_in_w2:
+            from vllm.model_executor.kernels.v41act6_bind import down6
+
+            for e, perm, gids, goff in launches:
+                down6(y13, e.q2, e.s2, e.g2, perm, gids, goff, y2)
+        elif slim_six:
             for e, perm, gids, goff in launches:
                 six(True, inter, e.q2, e.s2, e.g2, perm, gids, goff, y2)
         elif self.six_w2 and m == 6:

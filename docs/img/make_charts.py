@@ -4,6 +4,13 @@ usage: python3 docs/img/make_charts.py [REPO_ROOT]   -> docs/img/{decode-by-cont
 Every number comes from the tables (the closing bench and the prefix-sharing measure); nothing is typed here."""
 import math, pathlib, re, sys
 
+# For 1214 use the same arguments as tools/speed_tables.py after --1214.
+if __name__ == "__main__" and sys.argv[1:2] == ["--1214"]:
+    import runpy
+    sys.argv.pop(1)
+    runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / "tools/speed_tables.py"), run_name="__main__")
+    raise SystemExit(0)
+
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[2])
 TEXT = (ROOT / "docs/measurements.md").read_text()
 LENGTHS = ["1K", "8K", "32K", "64K", "128K", "256K"]

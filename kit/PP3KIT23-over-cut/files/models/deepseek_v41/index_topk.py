@@ -108,15 +108,15 @@ def index_topk(out, scores, positions, valid, ratio, k=512):
         and scores.numel() <= (32 << 20)
         and scores.is_contiguous()
     ):
-        from vllm.model_executor.kernels import v41k23
+        from vllm.model_executor.kernels import v41astra
 
-        v41k23.load()
+        v41astra.load()
         if warp:
-            torch.ops.v41k23.index_warp(scores, positions, valid, out, ratio)
+            torch.ops.v41astra.index_warp(scores, positions, valid, out, ratio)
         elif _INDEX_SPARSE:
-            torch.ops.v41k23.index_sparse(scores, positions, valid, out, ratio)
+            torch.ops.v41astra.index_sparse(scores, positions, valid, out, ratio)
         else:
-            torch.ops.v41k23.index_prefill(scores, positions, valid, out, ratio)
+            torch.ops.v41astra.index_prefill(scores, positions, valid, out, ratio)
         return out
     _index_topk[(scores.shape[0],)](
         scores,
@@ -135,7 +135,7 @@ def index_topk(out, scores, positions, valid, ratio, k=512):
 
 
 def _segment_width():
-    # KCAMP1106 C1B: VLLM_V41_TOPK_SEG sets the decode top-k segment width
+    # VLLM_V41_TOPK_SEG sets the decode top-k segment width
     # (default 8192 = the deployed width). The selection is the same for every
     # width: thresholds come from whole-row histograms and _seg_write places
     # each index by the counts of all lower segments, so only the grid
@@ -323,20 +323,20 @@ def index_topk_parallel(out, scores, positions, valid, ratio, k=512, seg=None):
     assert scores.dtype == torch.float16 and scores.stride(1) == 1 and out.shape[1] == k
     rows, width = scores.shape
     if _INDEX_SELECT and seg is None and rows == 6 and k == 512 and 0 < width <= 524289:
-        from vllm.model_executor.kernels import v41k23
+        from vllm.model_executor.kernels import v41astra
 
-        v41k23.load()
+        v41astra.load()
         # Stream-ordered allocation, including the private pool of each CUDA
         # graph. No shared mutable counters across concurrent decode streams.
         work = torch.empty((6, 1552), dtype=torch.int32, device=scores.device)
         if _INDEX_SELECT_WIDE:
-            torch.ops.v41k23.index_select_wide(scores, positions, valid, out, work, ratio)
+            torch.ops.v41astra.index_select_wide(scores, positions, valid, out, work, ratio)
         else:
-            torch.ops.v41k23.index_select(scores, positions, valid, out, work, ratio)
+            torch.ops.v41astra.index_select(scores, positions, valid, out, work, ratio)
         return out
     seg = SEG if seg is None else seg
     nseg = triton.cdiv(width, seg)
-    # KCAMP1106 K1 (VLLM_V41_MULTI_ROWS only): one work set per stream.
+    # With VLLM_V41_MULTI_ROWS only: one work set per stream.
     # Several requests' decode selections run as concurrent branches (one
     # stream each) with the same (rows, nseg); a shared set would race.
     # Same-stream calls are ordered. Switch off: the deployed key.

@@ -44,7 +44,7 @@ from vllm.models.deepseek_v41 import multi_rows
 from vllm.models.deepseek_v41.draft_accept import ROWS as ACCEPT_ROWS
 from vllm.models.deepseek_v41.draft_accept import ShardAccept
 from vllm.models.deepseek_v41.draft_accept import build as build_shard_accept
-from vllm.models.deepseek_v41.draft_context import RANKS, ContextShare, keep_rows
+from vllm.models.deepseek_v41.draft_context import MIN_SPLIT_ROWS, RANKS, ContextShare, keep_rows
 from vllm.models.deepseek_v41.live_rows import DEAD
 from vllm.v1.kv_cache_interface import KVCacheConfig
 from vllm.v1.spec_decode import coupled_draw
@@ -59,6 +59,7 @@ from vllm.v1.worker.gpu.model_states.interface import ModelState
 from vllm.v1.worker.gpu.sample.output import SamplerOutput
 from vllm.v1.worker.gpu.sample.states import NO_LOGPROBS
 from vllm.v1.worker.gpu.spec_decode.dflash.cudagraph import DFlashCudaGraphManager
+from vllm.v1.worker.gpu.spec_decode.dflash.speculator import _is_context_only_prefill
 from vllm.v1.worker.gpu.spec_decode.dspark.speculator import DSparkSpeculator
 from vllm.v1.worker.gpu.spec_decode.sm70_greedy_verify import greedy_verify
 from vllm.v1.worker.utils import AttentionGroup
@@ -87,6 +88,12 @@ def _language_model(model: nn.Module) -> nn.Module:
 
 class V41DSparkSpeculator(DSparkSpeculator):
     _speculator_name = "DSpark (DeepSeek-V4.1)"
+    # VLLM_V41_DRAFT_WINDOW_FIRST; within a step: whether it ends a prompt, the share
+    # that waits for the drafts, and what store_late_context computes.
+    _window_first_on: bool = False
+    _window_first: bool = False
+    _late_share: ContextShare | None = None
+    _late_context: tuple[list[torch.Tensor], torch.Tensor, dict[str, torch.Tensor], ContextShare] | None = None
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         super().__init__(vllm_config, device)
@@ -179,9 +186,13 @@ class V41DSparkSpeculator(DSparkSpeculator):
             # The cut weighs all five drafts before it drops some (law.py, peeks_ahead).
             raise ValueError("VLLM_V41_MAX_COUPLING does not go with the confidence cut")
         self.model.prepare_draft_chain()
+        if envs.VLLM_V41_ACCEPT_TEMP and not envs.VLLM_V41_ACCEPT_SHARD:
+            raise ValueError("VLLM_V41_ACCEPT_TEMP needs VLLM_V41_ACCEPT_SHARD")
         if envs.VLLM_V41_ACCEPT_SHARD:
             layout = _language_model(target_model).local_vocab()
             self._shard_accept = build_shard_accept(layout, self.device)
+            if envs.VLLM_V41_ACCEPT_TEMP:
+                logger.info("VLLM_V41_ACCEPT_TEMP=1 active: the check reads its temperature from card memory")
         # The expert storage (and any planner) exists once the target loaded.
         _raise_if_verify_truncation(self.device)
 
@@ -206,8 +217,11 @@ class V41DSparkSpeculator(DSparkSpeculator):
             target_attn_groups,
         )
         self._model_state = model_state
+        self._window_first_on = envs.VLLM_V41_DRAFT_WINDOW_FIRST
         if envs.VLLM_V41_DRAFT_CONTEXT_ROWS:
             self._context_keep = self._context_rows_needed(kv_cache_config)
+        elif self._window_first_on:
+            raise ValueError("VLLM_V41_DRAFT_WINDOW_FIRST=1 needs VLLM_V41_DRAFT_CONTEXT_ROWS=1")
 
     def _context_rows_needed(self, kv_cache_config: KVCacheConfig) -> int:
         """VLLM_V41_DRAFT_CONTEXT_ROWS=1: the drafter rows before a chunk's end
@@ -306,6 +320,8 @@ class V41DSparkSpeculator(DSparkSpeculator):
 
     def propose(self, input_batch: InputBatch, *args: Any, **kwargs: Any):
         self._round = None
+        if self._late_context is not None:
+            raise RuntimeError("V4.1 draft context: the rows before the last prompt's window were never computed")
         if not kwargs.get("dummy_run", False) and not kwargs.get("is_profile", False):
             state = self._require_model_state()
             num_reqs = input_batch.num_reqs
@@ -318,12 +334,25 @@ class V41DSparkSpeculator(DSparkSpeculator):
             )
             if self._context_keep is not None and num_reqs == 1:
                 self._prompt_rows = input_batch.num_tokens
+                if self._window_first_on and self._prompt_rows >= MIN_SPLIT_ROWS:  # not a round
+                    self._window_first = not _is_context_only_prefill(input_batch)
         try:
             return super().propose(input_batch, *args, **kwargs)
         finally:
             self._round = None
             self._prompt_rows = None
             self._prompt_context = None
+            self._window_first = False
+            self._late_share = None
+
+    def store_late_context(self) -> None:
+        """VLLM_V41_DRAFT_WINDOW_FIRST: the prompt rows before the drafter's
+        window. The runner calls it once the drafts are on their way and before
+        anything copies the drafter's pages; without a late part it does nothing."""
+        if self._late_context is None:
+            return
+        (taps, positions, by_layer, share), self._late_context = self._late_context, None
+        self.model.store_prompt_context(taps, positions, by_layer, share)
 
     def _combine_aux_hidden_states(self, aux_hidden_states: list[torch.Tensor]):
         """A long prompt chunk with VLLM_V41_DRAFT_CONTEXT_ROWS: the projection
@@ -332,9 +361,16 @@ class V41DSparkSpeculator(DSparkSpeculator):
         if self._prompt_rows is None or self._group() is not None:
             return super()._combine_aux_hidden_states(aux_hidden_states)
         assert self._context_keep is not None
-        share = ContextShare.plan(
-            self._prompt_rows, self._context_keep, get_tensor_model_parallel_rank()
-        )
+        rank = get_tensor_model_parallel_rank()
+        share = ContextShare.plan(self._prompt_rows, self._context_keep, rank)
+        if self._window_first and (parts := ContextShare.window_first(self._prompt_rows, self._context_keep, rank)):
+            share, self._late_share = parts
+            self._log_path(
+                "window first",
+                "VLLM_V41_DRAFT_WINDOW_FIRST=1 active: a prompt's last %d rows, its drafts, then the %d rows before.",
+                share.rows,
+                self._late_share.rows,
+            )
         if share is None:
             return super()._combine_aux_hidden_states(aux_hidden_states)
         if any(len(tap) != share.tokens for tap in aux_hidden_states):
@@ -364,6 +400,8 @@ class V41DSparkSpeculator(DSparkSpeculator):
             if by_layer is None:
                 raise RuntimeError("V4.1 draft context: a real chunk without slots")
             self.model.store_prompt_context(taps, positions, by_layer, share)
+            if self._late_share is not None:
+                self._late_context = (taps, positions, by_layer, self._late_share)
             return
         plan = self._group()
         if plan is None or slots is None:
@@ -462,10 +500,8 @@ class V41DSparkSpeculator(DSparkSpeculator):
             drafts.masked_fill_(drafts == DEAD, 0)
         if self._cut is not None:
             # The confidence cut of every request of
-            # the round, from the drafts its path selected.
-            # Eager, like this round; reads the drafts only.
-            # The proposal's state was decided once when it
-            # started: a paused proposal runs none of it.
+            # the round, from the drafts its path selected. Eager, like this round; reads the drafts only.
+            # The proposal's state was decided once when it started: a paused proposal runs none of it.
             phase = self._cut_phase
             if phase is None:
                 raise RuntimeError(
@@ -530,7 +566,8 @@ class V41DSparkSpeculator(DSparkSpeculator):
                 temperature, keys, positions = coupled
                 if self.model.max_coupling is not None:
                     assert self._round_slots is not None
-                    self.model.max_coupling.select(int(self._round_slots[first]))
+                    slot = int(self._round_slots[first])
+                    self.model.max_coupling.select(slot, int(self._require_model_state().keys_np[slot]))
                 tokens = self.model.coupled_shard_draft_tokens(
                     sample_hidden, anchor, temperature, keys, positions[0]
                 )
@@ -631,6 +668,9 @@ class V41DSparkSpeculator(DSparkSpeculator):
                 # The next check must take this path too: only it knows a dead draft.
                 self._shard_round = not input_batch.has_structured_output_reqs
                 return output
+        if self.model.max_coupling is not None and input_batch.num_reqs == 1:
+            slot = int(input_batch.idx_mapping_np[0])
+            self.model.max_coupling.checked_elsewhere(slot, int(self._require_model_state().keys_np[slot]))
         reason = self._keyed_verify_fallback(
             rejection_sampler, hidden_states, input_batch, grammar_output
         )
@@ -747,12 +787,17 @@ class V41DSparkSpeculator(DSparkSpeculator):
         if self._shard_accept is None:
             raise RuntimeError("VLLM_V41_ACCEPT_SHARD: load_model did not build the kernel")
         accept = self._shard_accept
+        temperature = (
+            accept.on_card(float(states.temperature.np[slot]))
+            if envs.VLLM_V41_ACCEPT_TEMP
+            else states.temperature.gpu[slot : slot + 1]
+        )
         coupling = self.model.max_coupling
         if coupling is not None and states.temperature.np[slot] != 0.0:
             tokens, kept = coupling.check(
                 model.local_logits(hidden_states, accept.count),
                 slot,
-                states.temperature.gpu[slot : slot + 1],
+                temperature,
                 self._require_model_state().keys_gpu[slot : slot + 1],
                 input_batch.positions[:rows],
                 input_batch.input_ids[:rows],
@@ -766,7 +811,7 @@ class V41DSparkSpeculator(DSparkSpeculator):
             )
         tokens, kept = accept(
             model.local_logits(hidden_states, accept.count),
-            states.temperature.gpu[slot : slot + 1],
+            temperature,
             self._require_model_state().keys_gpu[slot : slot + 1],
             input_batch.positions[:rows],
             input_batch.input_ids[:rows],

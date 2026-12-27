@@ -31,8 +31,8 @@ USE_FAST_DETOKENIZER = version.parse(tokenizers.__version__) >= version.parse("0
 INVALID_PREFIX_ERR_MSG = "Invalid prefix encountered"
 
 # VLLM_V41_DETOK_TAIL (default off): prime the fast detokenizer's DecodeStream with a short prompt tail instead of the
-# whole prompt. Backport of vllm-project/vllm#67153 with the docstring of vllm-project/vllm#68780 (
-# Hill), as carried to 1Cat-vLLM in 1CatAI/1Cat-vLLM#1824; get_decode_stream_seed below is that code unchanged. Off:
+# whole prompt. Backport of vllm-project/vllm#67153 with the docstring of vllm-project/vllm#68780
+# as carried to 1Cat-vLLM in 1CatAI/1Cat-vLLM#1824; get_decode_stream_seed below is that code unchanged. Off:
 # the stream is primed with request.prompt_token_ids as before. Read once at import.
 DETOK_TAIL = envs.VLLM_V41_DETOK_TAIL
 

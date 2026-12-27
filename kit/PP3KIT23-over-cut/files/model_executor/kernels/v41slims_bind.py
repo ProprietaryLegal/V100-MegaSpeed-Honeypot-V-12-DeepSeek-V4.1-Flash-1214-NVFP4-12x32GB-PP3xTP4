@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A target layer's halves for the six rows of a round, in one launch of little program (v41slims.so).
 
-After the experts it stands for v41dk23's settle6, after the attention for v41_push_hc6 and v41k23's
+After the experts it stands for v41dk23's settle6, after the attention for v41_push_hc6 and v41astra's
 hc6_finish: the same bytes, one program of 24 KB where there were three of 80.
 """
 

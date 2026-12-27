@@ -929,6 +929,18 @@ if _INDEX_OWN6:
     from vllm.model_executor.kernels import v41index_bind
 
     v41index_bind._library()  # a missing or changed library stops the boot
+if envs.VLLM_V41_SEEK6:
+    if not _INDEX_OWN6:
+        raise ValueError("VLLM_V41_SEEK6 requires INDEX_OWN6")
+    from vllm.model_executor.kernels import v41seek6_bind
+
+    v41seek6_bind.library()
+if envs.VLLM_V41_BEST6:
+    if not _INDEX_OWN6:
+        raise ValueError("VLLM_V41_BEST6 requires INDEX_OWN6")
+    from vllm.model_executor.kernels import v41best6_bind
+
+    v41best6_bind.library()
 
 
 _CUDA_INDEX = {}

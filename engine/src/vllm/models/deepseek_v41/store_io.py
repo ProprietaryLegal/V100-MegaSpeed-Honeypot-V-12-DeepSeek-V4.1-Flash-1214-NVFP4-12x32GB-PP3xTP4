@@ -40,7 +40,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 
 import torch
@@ -287,7 +287,8 @@ class WorkerStore:
             )
 
     def _write(self, chunk: Chunk, span: Span, pieces: Mapping[Piece, torch.Tensor | Future],
-               timing: tuple) -> None:
+               timing: tuple) -> bool:
+        """On the writer thread: the chunk's files. Whether they are on the disk."""
         slot, began, steps, copy_ms = timing
         resolved = {p: _resolve(v) for p, v in pieces.items()}  # the host copies finish first
         t0 = time.perf_counter()
@@ -304,6 +305,7 @@ class WorkerStore:
                 self.stage, self.rank, chunk.id, slot, sum(copy_ms), (t1 - t0) * 1e3,
                 (t2 - t1) * 1e3, (t2 - began) * 1e3, self.slot_steps.get(slot, 0) - steps,
             )
+            return True
         except OSError as e:
             # The scheduler learns of it from the failure record (a
             # record that cannot be written raises here, and the worker at its next step).
@@ -319,6 +321,7 @@ class WorkerStore:
                 "refused as write_failed",
                 self.stage, self.rank, chunk.id, e.filename, e.strerror, record,
             )
+            return False
 
     def load_pinned(self, loads) -> tuple[int, int]:
         """At boot: this worker's pieces of the planned pinned chunks into
@@ -416,9 +419,11 @@ class WorkerStore:
         """At the start of a step.
 
         With ``delete_files`` (no entry lists the chunk, no restore holds it) the
-        step never waits for the writer: a chunk whose write is still pending goes
-        to the writer thread, which owns its files until the write lands and then
-        deletes them (the job queues behind the write on the same thread). Its RAM
+        step never waits for the writer: a write that has not begun never does (its
+        turn on the disk goes to a chat that is still wanted; at the stop of
+        2026-12-25T07:47:56Z 231 such writes went first and 168 wanted ones were
+        lost). A chunk that is being written goes to the writer thread, which owns
+        its files until the write lands and then deletes them. Its RAM
         is released here; the pending write keeps its own reference to the bytes
         until it ends. Nothing reads the chunk meanwhile: the scheduler lists it
         nowhere, and a reader of the directory sees an unlisted chunk (no piece
@@ -443,6 +448,8 @@ class WorkerStore:
             self.writes.pop(chunk, None)
             if op.delete_files:
                 self.ram.pop(chunk, None)
+                if pending and write.cancel():
+                    continue  # nothing of it is on the disk
                 if pending:
                     self.retiring[chunk] = self._writer_thread.submit(self._retire, chunk, write)
                     continue
@@ -487,14 +494,36 @@ class WorkerStore:
                 del jobs[chunk]
                 job.result()
 
-    def shutdown(self) -> None:
-        """Join the save and writer threads (clean stop). A save whose drafter pages were
-        never copied ends its write with an error, raised here."""
+    def finish(self, seconds: float) -> tuple[int, int]:
+        """The server stops, no step comes any more: the saves that wait reach the disk, in their
+        order, for at most ``seconds``. How many waited, and how many are not there. What has not
+        begun by then never does; nor does what is left of dropped chunks (the next boot's scan
+        removes files that no entry lists)."""
+        self._end_draft_copies()
+        waited = sum(not write.done() for write in self.writes.values())
+        done, late = wait(self.writes.values(), seconds)
+        self._writer_thread.shutdown(wait=False, cancel_futures=True)
+        lost = len(late)
+        for write in done:
+            if (error := write.exception()) is not None:
+                logger.error("VLLM_V41_STORE: worker s%dr%d: a save's write ended in an error",
+                             self.stage, self.rank, exc_info=error)
+            lost += error is not None or not write.result()
+        self.writes = {chunk: write for chunk, write in self.writes.items() if write.running()}
+        self.retiring.clear()
+        return waited, lost
+
+    def _end_draft_copies(self) -> None:
         for copy in self.draft_copies:
             copy.future.set_exception(RuntimeError(
                 f"V4.1 store: shut down before the drafter pages {copy.piece.layer} of a "
                 "save were copied"))
         self.draft_copies = []
+
+    def shutdown(self) -> None:
+        """Join the save and writer threads (clean stop). A save whose drafter pages were
+        never copied ends its write with an error, raised here."""
+        self._end_draft_copies()
         for write in list(self.writes.values()):
             write.result()
         for job in list(self.retiring.values()):

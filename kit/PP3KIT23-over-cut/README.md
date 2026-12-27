@@ -1,6 +1,14 @@
 # PP3KIT23-over-cut
 
-The kit that serves DeepSeek-V4.1-Flash-1214 on the twelve cards (published 2026-12-17). It carries kit 11 and every
+## December 27, 2026
+
+The current manifest has 277 entries, including 51 shared libraries. The [installer](../../scripts/install.sh) builds those and ten additional libraries from [the recipes](../../kernels/libraries.toml). It installs the complete [engine](../../engine/src) directly. The overlay is a reference for the changes, and the binary hashes identify the measured build. Use the installer for a new machine.
+
+See [the kernel guide](../../LLM-README.md) for the switches. The alternate eviction policy, block sampling, extra pass and early answer remain off. The store does not isolate chats by salt.
+
+## December 24 and earlier
+
+The kit that served DeepSeek-V4.1-Flash-1214 on the twelve cards (published 2026-12-17). It carries kit 11 and every
 change made for 1214 since (kits 12 to 23, never published one by one) as whole engine files over the base engine
 `f20d155`. `MANIFEST` has 176 rows: the base and new sha256 of every file it replaces or adds. The kit was re-cut
 three times after its first publication under the same name: to 75 rows (prepared dense projection weights and a store

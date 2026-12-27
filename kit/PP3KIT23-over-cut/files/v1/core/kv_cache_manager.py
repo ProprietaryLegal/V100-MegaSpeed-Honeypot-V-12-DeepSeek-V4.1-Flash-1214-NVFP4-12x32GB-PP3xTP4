@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, overload
 
+import numpy as np
+
 import vllm.envs as envs
 from vllm.distributed.kv_events import BlockStored, KVCacheEvent
 from vllm.logger import init_logger
@@ -46,6 +48,18 @@ _V41_RING_REACH = int(envs.VLLM_V41_RING_REACH)
 # VLLM_V41_PREFILL_SKIP_ROWS: a request freed inside or just after its skipped
 # prefill chunks leaves window rings that no hit may read (prefill_skip.py).
 _V41_PREFILL_SKIP_ROWS = v41_prefill_skip.skip_rows()
+
+
+def _block_array(group: Sequence[KVCacheBlock]) -> np.ndarray:
+    ids = np.empty(len(group), dtype=np.int32)
+    gone = 0  # entries in front that are the null block
+    if group and group[0].is_null:
+        gone = group.count(group[0])
+        if group[0] in group[gone:]:
+            gone = 0  # some stand between live ones: ask every entry
+        ids[:gone] = group[0].block_id
+    ids[gone:] = [block.block_id for block in group[gone:]]
+    return ids
 
 
 @dataclass
@@ -108,6 +122,13 @@ class KVCacheBlocks:
         if allow_none and all(len(group) == 0 for group in self.blocks):
             return None
         return tuple([blk.block_id for blk in group] for group in self.blocks)
+
+    def get_block_arrays(self) -> tuple[np.ndarray, ...]:
+        """get_block_ids(), each group as one int32 array (VLLM_V41_BLOCKS_I32).
+
+        A chat of 250,000 tokens has 16,000 entries and its window keeps the last few dozen blocks: the entries in front are all
+        the one null block. They are counted, and only the entries behind them are asked for their numbers."""
+        return tuple(_block_array(group) for group in self.blocks)
 
     def get_unhashed_block_ids(self) -> list[int]:
         """Get block_ids of unhashed blocks from KVCacheBlocks instance."""

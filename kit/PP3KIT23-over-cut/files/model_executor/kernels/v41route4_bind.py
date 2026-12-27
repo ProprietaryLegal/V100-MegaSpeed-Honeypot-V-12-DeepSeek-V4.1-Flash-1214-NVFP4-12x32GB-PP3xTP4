@@ -3,7 +3,7 @@
 
 Every card makes the scores of 96 of the 384 experts and writes them into a mailbox on all four; the block that
 takes a row chooses its six experts, and the last of the six puts the 36 routes in the order of their experts. The
-same bytes as v41retry's gate6, the router's _live_pick6 / _k23_pick6 and v41k23's group6, which are three launches.
+same bytes as v41retry's gate6, the router's _live_pick6 / _astra_pick6 and v41astra's group6, which are three launches.
 
 The mailbox holds one launch: between two of them the caller has a four-card sum on the same stream, as every
 layer does after its attention.

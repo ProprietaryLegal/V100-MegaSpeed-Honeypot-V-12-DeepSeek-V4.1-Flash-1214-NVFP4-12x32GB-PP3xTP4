@@ -22,7 +22,7 @@ from vllm.v1.engine import (
 )
 from vllm.v1.metrics.stats import PrefillStats
 from vllm.v1.structured_output.request import StructuredOutputRequest
-from vllm.v1.token_i32 import Adopted, TokenRow, as_i32
+from vllm.v1.token_i32 import Adopted, RowIds, TokenRow, as_i32
 from vllm.v1.token_i32 import enabled as token_i32_enabled
 from vllm.v1.utils import ConstantList
 
@@ -67,6 +67,8 @@ class Request:
     # (StoreHit) and the restore the workers run (RestoreOp); None otherwise.
     v41_store_hit = None
     v41_store_restore = None
+    # VLLM_V41_TWICE: the Thinking of a request that thinks twice (v41_twice.py).
+    v41_think = None
 
     def __init__(
         self,
@@ -143,8 +145,12 @@ class Request:
             prompt_token_ids, prompt_embeds
         )
         self._output_token_ids: list[int] = []
-        self._all_token_ids: list[int] = (
-            self.prompt_token_ids.copy()
+        # VLLM_V41_IDS_ONCE: prompt and answer are read from the row alone.
+        self._text_is_row = adopted is not None and isinstance(adopted.tokens, RowIds)
+        self._all_token_ids: list[int] | RowIds = (
+            RowIds(adopted.row)
+            if self._text_is_row
+            else self.prompt_token_ids.copy()
             if self.prompt_token_ids is not None
             else [0] * self.num_prompt_tokens
         )
@@ -271,12 +277,14 @@ class Request:
     ) -> None:
         if isinstance(token_ids, int):
             self._output_token_ids.append(token_ids)
-            self._all_token_ids.append(token_ids)
+            if not self._text_is_row:
+                self._all_token_ids.append(token_ids)
             if self.token_row is not None:
                 self.token_row.extend((token_ids,))
         else:
             self._output_token_ids.extend(token_ids)
-            self._all_token_ids.extend(token_ids)
+            if not self._text_is_row:
+                self._all_token_ids.extend(token_ids)
             if self.token_row is not None:
                 self.token_row.extend(token_ids)
 

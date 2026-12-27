@@ -59,14 +59,26 @@ def register_vllm_serve_api_routers(app: FastAPI):
     attach_tokenize_router(app)
 
     attach_v41_store_router(app)
+    attach_v41_twice_router(app)
 
     from .instrumentator import register_instrumentator_api_routers
 
     register_instrumentator_api_routers(app)
 
 
+def attach_v41_twice_router(app: FastAPI) -> None:
+    """The on/off switch of a think-twice add-on, only with VLLM_V41_TWICE set."""
+    from vllm import envs
+
+    if not envs.VLLM_V41_TWICE:
+        return
+    from vllm.entrypoints.serve.v41_twice.api_router import attach_router
+
+    attach_router(app)
+
+
 def attach_v41_store_router(app: FastAPI) -> None:
-    """Item 5: list and drop store entries, only with VLLM_V41_STORE=1 (the
+    """List and drop store entries, only with VLLM_V41_STORE=1 (the
     engine core validates the switch; with it off nothing is imported)."""
     import os
 

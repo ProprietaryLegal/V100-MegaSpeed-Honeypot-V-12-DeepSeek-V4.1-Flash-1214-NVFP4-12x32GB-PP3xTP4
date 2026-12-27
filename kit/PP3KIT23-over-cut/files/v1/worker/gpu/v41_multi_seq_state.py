@@ -112,7 +112,7 @@ def step_slot(
     return request, slot
 
 
-# VLLM_V41_MULTI_ROWS (KCAMP1106 K1): several decoding requests per step.
+# VLLM_V41_MULTI_ROWS: several decoding requests per step.
 # The scheduler groups them (v41_multi_seq.group_size); these host contracts
 # turn its output into the model's plan and the per-slot commits.
 

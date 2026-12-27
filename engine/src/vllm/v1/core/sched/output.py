@@ -290,6 +290,9 @@ class SchedulerOutput:
     # VLLM_V41_READ_SLICES: what the workers do in this step (v41_read_slices.py).
     # None with the switch off.
     v41_read: ReadStep | None = None
+    # VLLM_V41_TWICE: the requests whose round in this step is run twice
+    # (v41_twice.py). None without an add-on.
+    v41_twice: frozenset[str] | None = None
 
     @classmethod
     def make_empty(cls) -> "SchedulerOutput":

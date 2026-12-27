@@ -69,7 +69,7 @@ class DSparkSpeculator(DFlashSpeculator):
         ):
             raise ValueError(
                 "DSpark confidence-scheduled verification under Model Runner V2 "
-                "needs VLLM_DSPARK_CUT_MODE=on (the confidence cut)."
+                "needs VLLM_DSPARK_CUT_MODE=on."
             )
         # DSpark consumes the target aux states combined to hidden_size by
         # main_proj, not DeepSeek-V4 MTP's hc_mult-wide residual for which the
@@ -98,14 +98,13 @@ class DSparkSpeculator(DFlashSpeculator):
             .view(self.draft_block, self.max_num_reqs)
         )
 
-    # --- item 2a hooks (no-ops with the cut off) ------------------------------
+    # --- the cut's hooks (no-ops with the cut off) ------------------------------
     def propose(self, input_batch, *args, **kwargs) -> torch.Tensor:
         if self._cut is None or kwargs.get("dummy_run", False):
             # Dummy runs (profiling, capture warm-up) keep the cut's
             # bookkeeping for real proposals only.
             return super().propose(input_batch, *args, **kwargs)
-        # The cut's state for this whole proposal, decided once
-        # (active, or paused by the test switch).
+        # The cut's state for this whole proposal, decided once (active, or paused by the test switch).
         phase = self._cut.before_propose(input_batch.num_reqs)
         self._cut_phase = phase
         try:

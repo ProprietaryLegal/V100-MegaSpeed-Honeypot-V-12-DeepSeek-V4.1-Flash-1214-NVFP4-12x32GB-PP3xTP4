@@ -66,6 +66,8 @@ from vllm.v1.core.sched.v41_multi_seq import (
     store_requested,
 )
 from vllm.v1.core.sched.v41_store import SaveOp
+from vllm.v1.core.sched.v41_twice import KNOB as TWICE_KNOB
+from vllm.v1.core.sched.v41_twice import ThinkTwice
 from vllm.v1.engine import EngineCoreEventType, EngineCoreOutput, EngineCoreOutputs
 from vllm.v1.kv_cache_interface import KVCacheConfig, MambaSpec
 from vllm.v1.metrics.perf import ModelMetrics, PerfStats
@@ -97,6 +99,8 @@ class Scheduler(SchedulerInterface):
     _pp_keep_batch_kept_logged: bool = False
     # VLLM_V41_MULTI_SEQ (set in __init__ when the knob is on for V4.1).
     v41_multi_seq: V41SchedulerMultiSeq | None = None
+    # VLLM_V41_TWICE (set in _v41_init_multi_seq with an add-on loaded).
+    v41_twice: ThinkTwice | None = None
 
     def __init__(
         self,
@@ -353,6 +357,8 @@ class Scheduler(SchedulerInterface):
             self._v41_init_multi_seq(vllm_config)
         elif envs.VLLM_V41_READ_SLICES != "0":
             raise ValueError(f"{read_slices.KNOB} needs VLLM_V41_MULTI_SEQ=1")
+        if envs.VLLM_V41_TWICE and self.v41_twice is None:
+            raise ValueError(f"{TWICE_KNOB} needs VLLM_V41_MULTI_SEQ=1 to be active")
         self.current_step = 0
         self.scheduler_reserve_full_isl = (
             self.scheduler_config.scheduler_reserve_full_isl
@@ -1420,7 +1426,9 @@ class Scheduler(SchedulerInterface):
             new_reqs_data = [
                 NewRequestData.from_request(
                     req,
-                    req_to_new_blocks[req.request_id].get_block_ids(),
+                    req_to_new_blocks[req.request_id].get_block_arrays()
+                    if envs.VLLM_V41_BLOCKS_I32
+                    else req_to_new_blocks[req.request_id].get_block_ids(),
                     req._all_token_ids,
                 )
                 for req in scheduled_new_reqs
@@ -1511,6 +1519,10 @@ class Scheduler(SchedulerInterface):
                 scheduler_output.v41_store_ops = self.v41_multi_seq.slots.take_store_ops()
             if self._v41_slices is not None:
                 self._v41_seal(scheduler_output)
+        if self.v41_twice is not None:
+            scheduler_output.v41_twice = self.v41_twice.step(
+                self.requests, num_scheduled_tokens
+            )
 
         # NOTE(Kuntai): this function is designed for multiple purposes:
         # 1. Plan the KV cache store
@@ -1768,6 +1780,13 @@ class Scheduler(SchedulerInterface):
             return {"dropped": key, "entry": entry}
         raise ValueError(f"v41_store_admin: unknown action {action!r}")
 
+    def v41_twice_admin(self, action: str) -> dict:
+        """VLLM_V41_TWICE, through EngineCore's utility call: 'on' or 'off' sets
+        the default for requests that say nothing, 'status' only reads."""
+        if self.v41_twice is None:
+            raise ValueError(f"no think-twice add-on is loaded ({TWICE_KNOB} is not set)")
+        return self.v41_twice.admin(action)
+
     def _v41_init_multi_seq(self, vllm_config: VllmConfig) -> None:
         """VLLM_V41_MULTI_SEQ: one slot per running request, one request per
         step (v41_multi_seq.py). Raises for an unsupported V4.1 config."""
@@ -1805,6 +1824,8 @@ class Scheduler(SchedulerInterface):
             slices=self._v41_slices,
         )
         self.v41_multi_seq.held = self._v41_held
+        if envs.VLLM_V41_TWICE:
+            self.v41_twice = ThinkTwice(envs.VLLM_V41_TWICE, envs.VLLM_V41_TWICE_SAID)
         self.kv_cache_manager.v41_multi_seq_slots = self.v41_multi_seq.slots
         logger.info(
             "VLLM_V41_MULTI_SEQ=1 active (scheduler): %s; prefill beside "
@@ -2817,6 +2838,8 @@ class Scheduler(SchedulerInterface):
                 self._v41_read_company()
             self._enqueue_waiting_request(request)
             self.requests[request.request_id] = request
+            if self.v41_twice is not None:
+                self.v41_twice.add(request)
             if self.connector is not None:
                 self.connector.on_new_request(request)
             if self.log_stats:

@@ -4,7 +4,7 @@
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from hashlib import blake2b
 from math import prod
@@ -16,6 +16,7 @@ import torch.distributed as dist
 from vllm import envs
 from vllm.distributed.parallel_state import GroupCoordinator, Handle
 from vllm.logger import init_logger
+from vllm.models.deepseek_v41 import early_rows
 from vllm.models.deepseek_v41.contract import (
     ENGRAM_ROW_WORDS,
     INDEX_KEY_WIDTH,
@@ -110,6 +111,9 @@ def handoff_options(lean_enabled: bool) -> HandoffOptions:
     return HandoffOptions(ahead, timing, skip, gather6, hop6, run_ahead, bulk, six_bulk)
 
 
+_EARLY_MARK = 0x5EA5_0F75_0EA1_1E57  # in the digest of a header whose rows come in parts
+
+
 class SkippedPrompt(IntermediateTensors):
     """A stage actually stopped at its last KV source in this forward."""
 
@@ -119,6 +123,7 @@ class Payload(Enum):
     MIRROR = auto()
     GATHER6 = auto()
     HOP6 = auto()
+    EARLY = auto()  # VLLM_V41_PP_EARLY: a chunk's rows in parts (v41_chunk_handoff.py)
 
 
 class HostPhaseBatch:
@@ -208,6 +213,10 @@ class ForwardStep:
         digest = blake2b(repr(layout).encode(), digest_size=8).digest()
         return cls(ordinal, rows, int.from_bytes(digest, "little", signed=True))
 
+    def run_twice(self) -> "ForwardStep":
+        """VLLM_V41_TWICE: the control says so, because two boards that disagree would wait for each other for ever."""
+        return replace(self, schedule_digest=self.schedule_digest ^ 0x7457696365)
+
     def control(self, payload: Payload = Payload.FULL) -> torch.Tensor:
         # Preserve the original three int64s for normal steps. The mirror
         # record must differ in both row count and digest so changing just
@@ -217,6 +226,10 @@ class ForwardStep:
             if rows <= 8:
                 raise RuntimeError(f"{SKIP_RESIDUAL}: cannot skip {rows} rows")
             rows, digest = -rows, ~digest
+        elif payload is Payload.EARLY:
+            if not early_rows.carries(rows):
+                raise RuntimeError(f"{early_rows.SWITCH}: {rows} rows do not go in parts")
+            digest ^= _EARLY_MARK
         elif payload in (Payload.GATHER6, Payload.HOP6):
             if rows != 6:
                 raise RuntimeError(f"{payload.name}: expected six rows, got {rows}")
@@ -234,6 +247,7 @@ class ForwardStep:
         allow_mirror: bool = False,
         gather6: bool = False,
         hop6: bool = False,
+        allow_early: bool = False,
     ) -> Payload:
         ordinal, rows, digest = control.tolist()
         payload = Payload.FULL
@@ -247,6 +261,8 @@ class ForwardStep:
         elif allow_mirror and rows < -8:
             rows, digest = -rows, ~digest
             payload = Payload.MIRROR
+        elif allow_early and early_rows.carries(rows) and digest == self.schedule_digest ^ _EARLY_MARK:
+            digest, payload = self.schedule_digest, Payload.EARLY
         if ordinal != self.ordinal:
             raise RuntimeError(
                 f"{SWITCH}: sequence mismatch: expected {self.ordinal}, received {ordinal}"
@@ -631,7 +647,7 @@ class LeanHandoff:
             else None
         )
         self.gather6_sent = False
-        # Two workers on a card (a layout not released): a hand-off by NCCL took
+        # Two workers on a card (V4.1 in five stages): a hand-off by NCCL took
         # some 48 ms there. None may be left to it: six-row rounds go by
         # PP_HOP6, every other row count by PP_BULK.
         shared = any(seat.shared for seat in worker_seats(pp.world_size, tp.world_size))
@@ -916,6 +932,8 @@ class LeanHandoff:
                 pending = None
 
             step = ForwardStep.from_schedule(ordinal, schedule, self.max_rows)
+            if step is not None and schedule.v41_twice:
+                step = step.run_twice()
             if self.chunks_apart and step is not None and step.rows > 8:
                 raise RuntimeError(
                     f"{SWITCH}: {step.rows} rows at step {ordinal} belong to a chunk's hand-off"

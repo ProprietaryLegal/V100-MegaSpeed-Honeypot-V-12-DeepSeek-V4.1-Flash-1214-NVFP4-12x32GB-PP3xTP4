@@ -20,7 +20,7 @@ _COL_BLOCK = int(envs.VLLM_V41_COL_BLOCK)
 _COL_WARPS = int(envs.VLLM_V41_COL_W)
 _GATE6 = envs.VLLM_V41_GATE6
 _GATE_COLS = envs.VLLM_V41_GATE_COLS == "1"
-# KCAMP1106 K1: rows that keep the fixed per-row FP32 reductions (the Triton
+# Rows that keep the fixed per-row FP32 reductions (the Triton
 # kernels below). Every kernel used for these rows computes each row
 # independently of the others, so inside a multi-request step 1..24 rows (up to
 # four requests of target + 5 drafts) give each request the bytes it gets
@@ -252,10 +252,9 @@ def fp32_projection(x, weight, *, normalized=False, eps=1e-20):
             and weight.dtype in (torch.bfloat16, torch.float32)
             and weight.shape == (384, 5120)
         ):
-            # KCAMP1106 K1 (multi-request step, 7..24 rows): the router gate
+            # A multi-request step, 7..24 rows: the router gate
             # in 8-row chunks of _gate_cols, which runs _row_projection's body
-            # per row (bytes checked against the deployed row kernel by
-            # kcamp_conc/router_check.py) and reads the weight once per chunk
+            # per row (bytes checked against the deployed row kernel) and reads the weight once per chunk
             # instead of once per row.
             for first in range(0, x.shape[0], 8):
                 rows = min(8, x.shape[0] - first)
@@ -308,10 +307,10 @@ def fp32_projection(x, weight, *, normalized=False, eps=1e-20):
 
                 gate6(x, weight, result)
                 return result
-            from vllm.model_executor.kernels import v41k23
+            from vllm.model_executor.kernels import v41astra
 
-            v41k23.load()
-            torch.ops.v41k23.gate6(x, weight, result)
+            v41astra.load()
+            torch.ops.v41astra.gate6(x, weight, result)
             return result
         _row_projection[(x.shape[0], weight.shape[0])](
             x,

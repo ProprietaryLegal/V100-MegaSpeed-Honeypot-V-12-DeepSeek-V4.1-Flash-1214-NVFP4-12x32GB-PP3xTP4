@@ -19,6 +19,8 @@ import torch
 
 from vllm import envs
 
+from . import unpack16
+
 if TYPE_CHECKING:
     from .kv_store import V41PackedKV
 
@@ -33,6 +35,13 @@ class Mode(Enum):
 _MIB = 1 << 20
 MODE = Mode(envs.VLLM_V41_PROMPT_CACHE)
 ENABLED = MODE is not Mode.OFF
+# wq_a and wkv as one FP16 matrix, unpacked for the one multiply.
+QKV_BLAS = envs.VLLM_V41_QKV_BLAS
+if QKV_BLAS and not unpack16.ENABLED:
+    raise ValueError("VLLM_V41_QKV_BLAS=1 requires VLLM_V41_UNPACK16=1")
+# The shared expert's gate and up as one FP16 matrix also at the row counts where
+# torch.mm is not exact, and unpacked for the one multiply where it is not kept.
+JOINED_BLAS = envs.VLLM_V41_JOINED_BLAS
 _PAIR_SHAPES = frozenset(((1280, 8192, 1), (2048, 5120, 1)))
 
 
@@ -77,7 +86,7 @@ class _Exact:
         out.copy_(torch.mm(padded, weight)[:have])
 
 
-# MEASURED 2026-12-23 on V100s at every row count from 65 to 4,096 with real
+# MEASURED on V100s at every row count from 65 to 4,096 with real
 # 1214 weights: the same ranges in two layers and in every rank's share tried
 # (cuBLAS picks its order of sums from the shape alone). gate and up are equal
 # only as one 1,152-column matrix; apart they differ at every count.
@@ -216,32 +225,31 @@ class _Loan:
                 raise RuntimeError("Dense projection stream or source changed")
             self.hits += 1
             return entry.value
-        if not half:
-            weight, stats = self.take(weight), self.take(stats)
-        torch.ops._C.gguf_dense_restore_canonical_sm70_out(
-            weight, stats, codes, high, scales, fmt, k, n
-        )
         value: tuple[torch.Tensor, ...]
-        if not half:
-            value = (weight, stats)
-        else:
+        if half and unpack16.ENABLED:
             restored = self.reserve(k * n * 2).view(torch.float16).view(k, n)
-            torch.ops._C.gguf_affine_dequantize_sm70_out(restored, weight, stats, 5, 32)
+            unpack16.unpack(restored, ((codes, high, scales),), fmt)
             value = (restored,)
+        else:
+            if not half:
+                weight, stats = self.take(weight), self.take(stats)
+            torch.ops._C.gguf_dense_restore_canonical_sm70_out(
+                weight, stats, codes, high, scales, fmt, k, n
+            )
+            if not half:
+                value = (weight, stats)
+            else:
+                restored = self.reserve(k * n * 2).view(torch.float16).view(k, n)
+                torch.ops._C.gguf_affine_dequantize_sm70_out(
+                    restored, weight, stats, 5, 32
+                )
+                value = (restored,)
         self.entries[key] = _Entry((codes, high, scales), stream, value)
         return value
 
     def joined(self, gate: torch.nn.Module, up: torch.nn.Module) -> torch.Tensor:
         """[5120, 1152] FP16: the gate's columns, then the up projection's."""
-        from vllm.model_executor.layers.quantization.gguf_dense_hmma import workspace
-
-        parts = []
-        for module in (gate, up):
-            (p,) = module.gguf_tm_projections
-            shape = tuple(p.kernel.config.partition_weight_shape)
-            if shape != (_SHARED_K, _SHARED_N) or p.segment_format != 1:
-                raise RuntimeError(f"V4.1 shared expert {shape} is not Q5 5120 x 576")
-            parts.append((p.codes, p.segment_high, p.stats))
+        parts = _shared_parts(gate, up)
         key = parts[0][0].data_ptr()
         stream = torch.cuda.current_stream(parts[0][0].device)
         entry = self.entries.get(key)
@@ -253,20 +261,45 @@ class _Loan:
             return entry.value[0]
         k, n = _SHARED_K, _SHARED_N
         joined = self.reserve(k * 2 * n * 2).view(torch.float16).view(k, 2 * n)
-        scratch = workspace(joined.device, False)
-        weight = scratch["weight"][: k * n // 2].view(torch.int32).view(k, -1)
-        stats = scratch["stats"][: k // 32 * n * 8].view(torch.int64).view(k // 32, n)
-        half = torch.empty((k, n), dtype=torch.float16, device=joined.device)
-        for i, (codes, high, scales) in enumerate(parts):
-            torch.ops._C.gguf_dense_restore_canonical_sm70_out(
-                weight, stats, codes, high, scales, 1, k, n
-            )
-            torch.ops._C.gguf_affine_dequantize_sm70_out(half, weight, stats, 5, 32)
-            joined[:, i * n : (i + 1) * n].copy_(half)
+        _unpack_joined(parts, joined)
         self.entries[key] = _Entry(
             parts[0], int(stream.cuda_stream), (joined,), stream.record_event()
         )
         return joined
+
+
+_Planes = tuple[torch.Tensor, torch.Tensor, torch.Tensor]  # codes, high, scales
+
+
+def _shared_parts(gate: torch.nn.Module, up: torch.nn.Module) -> list[_Planes]:
+    parts = []
+    for module in (gate, up):
+        (p,) = module.gguf_tm_projections
+        shape = tuple(p.kernel.config.partition_weight_shape)
+        if shape != (_SHARED_K, _SHARED_N) or p.segment_format != 1:
+            raise RuntimeError(f"V4.1 shared expert {shape} is not Q5 5120 x 576")
+        parts.append((p.codes, p.segment_high, p.stats))
+    return parts
+
+
+def _unpack_joined(parts: list[_Planes], joined: torch.Tensor) -> None:
+    if unpack16.ENABLED:
+        unpack16.unpack(joined, parts, 1)
+        return
+    from vllm.model_executor.layers.quantization.gguf_dense_hmma import workspace
+
+    k, n = _SHARED_K, _SHARED_N
+    scratch = workspace(joined.device, False)
+    weight = scratch["weight"][: k * n // 2].view(torch.int32).view(k, -1)
+    stats = scratch["stats"][: k // 32 * n * 8].view(torch.int64)
+    stats = stats.view(k // 32, n)
+    half = torch.empty((k, n), dtype=torch.float16, device=joined.device)
+    for i, (codes, high, scales) in enumerate(parts):
+        torch.ops._C.gguf_dense_restore_canonical_sm70_out(
+            weight, stats, codes, high, scales, 1, k, n
+        )
+        torch.ops._C.gguf_affine_dequantize_sm70_out(half, weight, stats, 5, 32)
+        joined[:, i * n : (i + 1) * n].copy_(half)
 
 
 _loan: _Loan | None = None
@@ -406,20 +439,98 @@ def pair(
     return True
 
 
+# Exact programs measured for gate and up (2026-12-24): 102
+# 0.187 ms at 893 rows and 0.428 at 2,046, 106 0.292 and 0.331; packed 0.440 and 1.201.
+# Up to 256 rows (VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD) the shared expert runs on a
+# stream of its own, which would need a cuBLAS handle and a scratch of its own, 25.5 MiB.
+_JOINED_ROWS = 257
+_JOINED_SHORT, _JOINED_LONG, _JOINED_LONG_ROWS = 102, 106, 1400
+
+
 def shared_pair(
     rows: torch.Tensor, gate: torch.nn.Module, up: torch.nn.Module
 ) -> tuple[torch.Tensor, torch.Tensor] | None:
     """The shared expert's gate and up outputs from one FP16 multiply, or None
     where the packed multiplies run."""
+    have = rows.shape[0]
+    kept = _loan is not None and Half.JOINED in _loan.kinds
+    fixed = JOINED_BLAS and _JOINED_ROWS <= have <= 4096
     if (
-        _loan is None
-        or Half.JOINED not in _loan.kinds
-        or _JOINED.count(rows.shape[0]) is None
+        not (fixed or (kept and _JOINED.count(have) is not None))
         or torch.cuda.is_current_stream_capturing()
     ):
         return None
     if rows.dtype != torch.float16 or rows.shape[1] != _SHARED_K:
         raise ValueError("V4.1 shared expert needs FP16 rows of 5,120")
-    both = rows.new_empty((rows.shape[0], 2 * _SHARED_N))
-    _JOINED.multiply(rows, _loan.joined(gate, up), both)
+    if kept:
+        assert _loan is not None
+        weight = _loan.joined(gate, up)
+    else:
+        weight = scratch(rows.device, _SHARED_K, 2 * _SHARED_N)
+        _unpack_joined(_shared_parts(gate, up), weight)
+    both = rows.new_empty((have, 2 * _SHARED_N))
+    if fixed and _JOINED.count(have) != have:
+        from . import fixed_blas
+
+        program = _JOINED_SHORT if have < _JOINED_LONG_ROWS else _JOINED_LONG
+        fixed_blas.multiply(rows.contiguous(), weight, both, program)
+    else:
+        _JOINED.multiply(rows, weight, both)
     return both[:, :_SHARED_N].contiguous(), both[:, _SHARED_N:].contiguous()
+
+
+# The largest matrix a prompt step unpacks for one multiply, wq_a with wkv; wo_a is smaller.
+_SCRATCH = 5120 * 1792
+_scratches: dict[tuple[torch.device, int], torch.Tensor] = {}
+
+
+def scratch(device: torch.device, k: int, n: int) -> torch.Tensor:
+    """17.5 MiB for one unpacked matrix, one a stream: two streams' prompt work may
+    overlap, a stream's own is in order."""
+    key = (device, int(torch.cuda.current_stream(device).cuda_stream))
+    if key not in _scratches:
+        _scratches[key] = torch.empty(_SCRATCH, dtype=torch.float16, device=device)
+    return _scratches[key][: k * n].view(k, n)
+
+
+_QKV_K, _QKV_NS = 5120, (1280, 512)
+# cuBLAS's own choice gives the packed bytes from 273 rows on (fixed_blas). The fewest rows
+# that a card's share of a prompt chunk, or a chunk not shared out, may have: at 65 to 220
+# rows, filled up to 273, 0.20 to 0.22 ms with the unpacking against 0.26 to 0.27 packed, at
+# 1,023 rows 0.36 against 0.55 (2026-12-25, memory 1,053 MHz).
+_QKV_ROWS = 65
+
+
+def qkv(
+    x: torch.Tensor, query: torch.nn.Module, window: torch.nn.Module
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """wq_a's and wkv's outputs for the rows ``x`` from one FP16 multiply, or None
+    where the packed multiplies run. The words of a row do not depend on the rows
+    beside it: fewer rows than the program is exact for are filled up with themselves."""
+    have = x.shape[0]
+    if (
+        not QKV_BLAS
+        or not _QKV_ROWS <= have <= 4096
+        or torch.cuda.is_current_stream_capturing()
+    ):
+        return None
+    from . import fixed_blas
+
+    if x.dtype != torch.float16 or x.shape[1:] != (_QKV_K,):
+        raise ValueError("V4.1 wq_a and wkv need FP16 rows of 5,120")
+    planes = []
+    for module, n in zip((query, window), _QKV_NS):
+        (p,) = module.gguf_tm_projections
+        shape = tuple(p.kernel.config.partition_weight_shape)
+        if shape != (_QKV_K, n) or p.segment_format != 4:
+            raise RuntimeError(f"V4.1 wq_a or wkv {shape} is not 8 bits of 5120 x {n}")
+        planes.append((p.codes, p.segment_high, p.stats))
+    least = fixed_blas.OWN_CHOICE_ROWS[(_QKV_K, sum(_QKV_NS))][0]
+    if have < least:
+        x = torch.cat([x] * -(-least // have))[:least]
+    weight = scratch(x.device, _QKV_K, sum(_QKV_NS))
+    unpack16.unpack(weight, planes, 4)
+    both = x.new_empty((x.shape[0], sum(_QKV_NS)))
+    fixed_blas.multiply(x.contiguous(), weight, both, fixed_blas.OWN_CHOICE)
+    mine = both[:have]
+    return mine[:, : _QKV_NS[0]].contiguous(), mine[:, _QKV_NS[0] :].contiguous()

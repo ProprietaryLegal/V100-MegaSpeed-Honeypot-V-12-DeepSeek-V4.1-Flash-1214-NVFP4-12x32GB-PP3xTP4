@@ -31,8 +31,10 @@ _wo_a_4k_value = os.environ.get(WO_A_BATCHED_4K_KNOB, "0")
 if _wo_a_4k_value not in ("0", "1"):
     raise ValueError(f"{WO_A_BATCHED_4K_KNOB} must be 0 or 1, got {_wo_a_4k_value!r}")
 WO_A_BATCHED_4K_ENABLED = _wo_a_4k_value == "1"
+# wo_a of a prompt step at every row count above 64 as full chunks multiply it.
+WO_A_BLAS = envs.VLLM_V41_WO_A_BLAS
 _TYPES = {8, 13}  # Q8_0, Q5_K
-# KCAMP1106 K1: chunks of 8 rows per launch inside a multi-request step
+# Chunks of 8 rows per launch inside a multi-request step
 # (multi_rows.MAX_ROWS = 24 rows); split-K partials/counters are per chunk.
 _CHUNKS = (multi_rows.MAX_ROWS + 7) // 8 if multi_rows.ENABLED else 1
 
@@ -147,7 +149,7 @@ _TARGET_CTAS = int(envs.VLLM_V41_DMV_CTAS)
 _SMALL_M_CONFIG: Any = {}
 _GROUP_VIEWS = envs.VLLM_V41_WOA_VIEWS == "1"
 
-# DMV1103 (VLLM_V41_DMV_X): run the runners on the v41k dmv13_x kernel. With
+# VLLM_V41_DMV_X: run the runners on the v41k dmv13_x kernel. With
 # no VLLM_V41_DMV_X_CONFIG override the warps/split are dmv13's, so outputs
 # are bit-identical; an override (warps, split, acc) changes the FP32
 # summation order and needs the near-tie gate.
@@ -264,6 +266,11 @@ class SmallM:
             from vllm.model_executor.kernels import v41slim_bind
 
             v41slim_bind._library()  # a missing or changed library stops the boot
+        if envs.VLLM_V41_LEAN6 and role != "qkv" and (self.slim6 or self.slim_shared6):
+            from vllm.model_executor.kernels import v41lean6_bind
+
+            v41lean6_bind.library()
+            v41lean6_bind.check(role, self.scale)
         if self.woa6 or self.dense6 or self.shared6:
             from vllm.model_executor.layers.fused_moe.experts.nvfp4_8r_native import (
                 _load_tiles,
@@ -389,7 +396,7 @@ class SmallM:
         return views
 
     def _rows_xb(self, x, views):
-        """KCAMP1106 K1: 9..24 rows of a multi-request step on dmv13_xb.
+        """9..24 rows of a multi-request step on dmv13_xb.
 
         Each 8-row chunk runs dmv13_x's accumulator chain, K-slot sum and
         split sum with this runner's (warps, split), so every request's rows
@@ -590,6 +597,28 @@ def fused(first, x):
     return runner(x)
 
 
+WO_A_BLAS_MOST = 4096
+
+
+def takes_wo_a_blas(output: torch.Tensor) -> bool:
+    """VLLM_V41_WO_A_BLAS: both FP16 ways give the packed bytes at every count
+    from 65 to 4,096."""
+    return (
+        WO_A_BLAS
+        and output.ndim == 3
+        and 64 < output.shape[0] <= WO_A_BLAS_MOST
+        and output.shape[1:] == (2, 4096)
+        and output.dtype == torch.float16
+    )
+
+
+def wo_a_way(output: torch.Tensor) -> int:
+    """k3s4.project's mode: 1 is a call for each group, 2 both groups in one.
+    With cuBLAS's own program apart is exact from 513 rows on and faster for
+    long chunks, together is exact at every count."""
+    return 1 if takes_wo_a_blas(output) and output.shape[0] >= 1024 else 2
+
+
 def validate_wo_a_4k_geometry(output: torch.Tensor) -> None:
     if (
         output.ndim != 3
@@ -618,6 +647,11 @@ def grouped_wo_a(wo_a, output: torch.Tensor, *, target_prefill: bool = False):
         from .prefill_dense_blas import batched_wo_a
 
         return batched_wo_a(projections[0], output)
+    if WO_A_BLAS and target_prefill and 64 < rows <= WO_A_BLAS_MOST:
+        (projection,) = wo_a.gguf_tm_projections
+        from .prefill_dense_blas import batched_wo_a
+
+        return batched_wo_a(projection, output)
     runners = getattr(wo_a, "v41_group_runners", None)
     if runners is None or not 1 <= output.shape[0] <= multi_rows.row_cap(MAX_M):
         return None

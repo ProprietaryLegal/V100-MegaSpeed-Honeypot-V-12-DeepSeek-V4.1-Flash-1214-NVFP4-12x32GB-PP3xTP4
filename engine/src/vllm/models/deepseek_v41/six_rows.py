@@ -20,8 +20,36 @@ the packed keys are read where they lie. Same bits. It takes the layers with a w
 512 chosen keys; the others keep their launches. VLLM_V41_SLIM_ATTEND6=1 takes the same launch
 from v41slima.so, in half the program code.
 
+VLLM_V41_TURN_ATTEND6=1: attend6 from what wq_b and wkv wrote (v41turn6.so): it turns the queries and
+makes the rows' own window keys, for which attn_prep had a launch before it.
+VLLM_V41_QUICK6=1: that launch from v41quick6.so, which has the same sums in half the time (csrc/v41quick6/quick6.cu).
+
 VLLM_V41_SPLIT_QKV6=1: the query projection and its norm. All four cards of a stage make the same
 1,792 columns; here each makes a quarter and writes it to the other three (v41split.so).
+
+VLLM_V41_ASK6=1: what an index search asks, the eight heads' rounded queries and their weights: one
+launch for seven (v41ask6.so). In a layer that owns keys it runs on the projections' stream.
+
+VLLM_V41_KEYS6=1: a layer that owns keys stores its six compressed rows and index keys, and keeps
+the pair a round leaves unfinished, in two launches for eighteen (v41keys6.so).
+
+VLLM_V41_CHOOSE6=1: an expert layer's router, the 384 scores of a row and its six experts, in one
+launch for two (v41choose6.so). The block of the gate that finishes last chooses.
+
+VLLM_V41_PLAN6=1: that block goes on to the plan of the experts' two launches, for which group6 had a launch of its own
+(v41plan6.so).
+
+VLLM_V41_LATE6=1: settle6 ends when the next half's input is written. Its coefficients, forty divisions one after
+another that nothing reads before the next settle, are made by a block of the launch behind it: choose6 after the
+attention, turn6 after the experts (v41late6.so, the three kernels; the settle in 11 KB). Where turn6 does not follow the
+experts, the settle is v41slims.so's as before.
+
+VLLM_V41_EVICT6=1: the experts' two launches, the settle and the drafter's layers read their weights evict-first, so that a layer's
+programs stay in the second cache (kernels/v41evict.py): the same launches from libraries of their own. The dense launches and the
+router do so in any case; the index search does not: with one key for two tokens its scores took longer that way.
+
+VLLM_V41_UNIT6=1: that library's choose6 with one block a unit, a fifth of the six rows and 25 or 26 experts each, and one
+block more that waits for their sums and chooses (v41unit6.so).
 
 VLLM_V41_ROUTE4=1: from an expert layer's input to its experts' work plan: the router's scores, a
 quarter of the experts on each card, each row's six, and the 36 routes in their experts' order
@@ -31,6 +59,10 @@ quarter of the experts on each card, each row's six, and the 36 routes in their 
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
+from ctypes import CDLL
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import torch
@@ -41,10 +73,14 @@ from vllm.logger import init_logger
 
 if TYPE_CHECKING:
     from vllm.model_executor.kernels.v41_push_hc6 import Mix, Projection, PushHC6
+    from vllm.model_executor.kernels.v41choose6_bind import Choice, Plan
+    from vllm.model_executor.kernels.v41late6_bind import Late
     from vllm.model_executor.kernels.v41route4_bind import Routes
+    from vllm.model_executor.kernels.v41turn6_bind import Work as TurnWork
     from vllm.model_executor.layers.fused_moe.experts.nvfp4_8r_native import NativeV41Moe
     from vllm.models.deepseek_v41.dense_tm import SmallM
-    from vllm.models.deepseek_v41.model import V41MoE
+    from vllm.models.deepseek_v41.kv_store import V41PackedKV
+    from vllm.models.deepseek_v41.model import V41Attention, V41Indexer, V41MoE, V41SharedMLP
 
 logger = init_logger(__name__)
 
@@ -52,6 +88,11 @@ ROWS, TOP, HIDDEN, HEADS = 6, 6, 5120, 16
 # The launches that settle6 stands for: their settings decide the bytes.
 _NEEDS = ("VLLM_V41_PUSH_HC6", "VLLM_V41_HC6_PARTS", "VLLM_V41_HC6_FINISH")
 _ROUTE_NEEDS = ("VLLM_V41_SETTLE6", "VLLM_V41_GATE6", "VLLM_V41_ROUTE6", "VLLM_V41_GROUP6")
+_CHOOSE_NEEDS = ("VLLM_V41_GATE6", "VLLM_V41_ROUTE6")
+_PLAN_NEEDS = ("VLLM_V41_CHOOSE6", "VLLM_V41_GROUP6")
+_LATE_NEEDS = ("VLLM_V41_SLIM_SETTLE6", "VLLM_V41_CHOOSE6", "VLLM_V41_TURN_ATTEND6")
+# Marks on some of a layer's large reads and not on others make it longer.
+_EVICT_NEEDS = ("VLLM_V41_DOWN_Q5", "VLLM_V41_SLIM_EXPERTS6", "VLLM_V41_ACT6", "VLLM_V41_LATE6")
 _ATTEND_NEEDS = ("VLLM_V41_TILE_KV6", "VLLM_V41_ATTN_POST_DECODE", "VLLM_V41_STEP_ROPE")
 
 
@@ -69,20 +110,38 @@ _work: tuple[Tensor, Tensor] | None = None
 _boxes: tuple[tuple[int, ...], int] | None = None
 # The four cards' mailboxes of the router, this card's place among them, and the launch's own work space.
 _router: tuple[tuple[int, ...], int, tuple[Tensor, Tensor]] | None = None
+# choose6's work space.
+_choosing: Tensor | None = None
 # attend6's scores, and per row how many blocks have written theirs.
 _scores: tuple[Tensor, Tensor] | None = None
+# turn6's work space, with the rows' own window keys of the last launch.
+_turning: TurnWork | None = None
+# A settle's coefficients that the next launch of choose6 or turn6 has to make.
+_late: Late | None = None
 
 
-def prepare(device: torch.device) -> None:
+def prepare(device: torch.device, attentions: Iterable[V41Attention] = (), shared: Mapping[int, V41SharedMLP] = MappingProxyType({})) -> None:
     """After the weights, before any capture: a graph does not run while it is captured, so
     counters made there would hold anything until that one graph's first replay."""
-    global _work, _scores, _boxes, _router
+    global _work, _scores, _boxes, _router, _choosing, _turning
     for name, on, needs in (
         ("VLLM_V41_SETTLE6", envs.VLLM_V41_SETTLE6, _NEEDS),
         ("VLLM_V41_ATTEND6", envs.VLLM_V41_ATTEND6, _ATTEND_NEEDS),
         ("VLLM_V41_SLIM_ATTEND6", envs.VLLM_V41_SLIM_ATTEND6, ("VLLM_V41_ATTEND6",)),
+        ("VLLM_V41_TURN_ATTEND6", envs.VLLM_V41_TURN_ATTEND6, ("VLLM_V41_ATTEND6", "VLLM_V41_ATTN_PREP_DECODE")),
+        ("VLLM_V41_QUICK6", envs.VLLM_V41_QUICK6, ("VLLM_V41_TURN_ATTEND6",)),
         ("VLLM_V41_SLIM_SETTLE6", envs.VLLM_V41_SLIM_SETTLE6, ("VLLM_V41_SETTLE6",)),
         ("VLLM_V41_SPLIT_QKV6", envs.VLLM_V41_SPLIT_QKV6, ("VLLM_V41_QKV6",)),
+        ("VLLM_V41_LEAN6", envs.VLLM_V41_LEAN6, ("VLLM_V41_SLIM6",)),
+        ("VLLM_V41_ASK6", envs.VLLM_V41_ASK6, ("VLLM_V41_STEP_ROPE",)),
+        ("VLLM_V41_HIGH_BESIDE", envs.VLLM_V41_HIGH_BESIDE, ("VLLM_V41_PREP_SIDE6", "VLLM_V41_ASK6", "VLLM_V41_SEEK6")),
+        ("VLLM_V41_KEYS6", envs.VLLM_V41_KEYS6, ("VLLM_V41_STEP_ROPE",)),
+        ("VLLM_V41_DOWN_Q5", envs.VLLM_V41_DOWN_Q5, ()),
+        ("VLLM_V41_CHOOSE6", envs.VLLM_V41_CHOOSE6, _CHOOSE_NEEDS),
+        ("VLLM_V41_PLAN6", envs.VLLM_V41_PLAN6, _PLAN_NEEDS),
+        ("VLLM_V41_LATE6", envs.VLLM_V41_LATE6, _LATE_NEEDS),
+        ("VLLM_V41_EVICT6", envs.VLLM_V41_EVICT6, _EVICT_NEEDS),
+        ("VLLM_V41_UNIT6", envs.VLLM_V41_UNIT6, ("VLLM_V41_LATE6",)),
         ("VLLM_V41_ROUTE4", envs.VLLM_V41_ROUTE4, _ROUTE_NEEDS),
     ):
         missing = [n for n in needs if on and not getattr(envs, n)]
@@ -108,6 +167,14 @@ def prepare(device: torch.device) -> None:
         from vllm.model_executor.kernels import v41slims_bind
 
         v41slims_bind._library()
+    if envs.VLLM_V41_DOWN_Q5:
+        _prepare_down(device, shared)
+    if envs.VLLM_V41_ASK6:
+        from vllm.model_executor.kernels import v41ask6_bind
+
+        v41ask6_bind.library()
+    if envs.VLLM_V41_KEYS6:
+        _prepare_keys(device, attentions)
     if envs.VLLM_V41_SPLIT_QKV6:
         from vllm.distributed import get_tp_group
 
@@ -115,25 +182,158 @@ def prepare(device: torch.device) -> None:
         if group is None or group.disabled or group.split_qkv6 is None:
             raise RuntimeError("VLLM_V41_SPLIT_QKV6 needs the four-card push and its mailboxes")
         _boxes = group.split_qkv6, group.rank
+    if envs.VLLM_V41_UNIT6 and envs.VLLM_V41_PLAN6:
+        raise ValueError("VLLM_V41_UNIT6 and VLLM_V41_PLAN6 require different router libraries")
+    if envs.VLLM_V41_CHOOSE6:
+        from vllm.model_executor.kernels import v41choose6_bind
+
+        if envs.VLLM_V41_ROUTE4:
+            raise ValueError("VLLM_V41_CHOOSE6 and VLLM_V41_ROUTE4 are two routers: choose one")
+        _keeps_its_scores("VLLM_V41_CHOOSE6")
+        _choosing = v41choose6_bind.new_work(_router_library() or v41choose6_bind.library(), device)
     if envs.VLLM_V41_ROUTE4:
         from vllm.distributed import get_tp_group
         from vllm.model_executor.kernels.v41route4_bind import new_work
-        from vllm.models.deepseek_v41 import model
 
-        # What route_topk reads for itself, and what looks at the scores that no longer leave the launch.
-        wrong = [f"{n} not {v}" for n, v in (("VLLM_V41_ROUTE_FAST", "1"), ("VLLM_V41_ROUTE_WARPS", "4")) if os.getenv(n) != v]
-        wrong += [n for n, on in (("VLLM_V41_PRED_STATS", model._PRED_STATS), ("VLLM_V41_SKIP_SUBST", model._SKIP_SUBST)) if on]
-        if wrong:
-            raise ValueError(f"VLLM_V41_ROUTE4 cannot run with {', '.join(wrong)}")
+        _keeps_its_scores("VLLM_V41_ROUTE4")
         group = get_tp_group().device_communicator.ca_comm
         if group is None or group.disabled or group.route4 is None:
             raise RuntimeError("VLLM_V41_ROUTE4 needs the four-card push and its mailboxes")
         _router = group.route4, group.rank, new_work(device)
+    if envs.VLLM_V41_TURN_ATTEND6:
+        from vllm.model_executor.kernels import v41turn6_bind
+
+        if (lib := _attention_library()) is None:
+            v41turn6_bind.library()
+        _turning = v41turn6_bind.new_work(device, lib)
     if envs.VLLM_V41_ATTEND6:
         _scores = (
             torch.empty(ROWS, HEADS, 640, dtype=torch.float32, device=device),
             torch.zeros(ROWS, dtype=torch.int32, device=device),
         )
+
+
+def _host() -> CDLL | None:
+    """With VLLM_V41_LATE6 choose6 and turn6 come from its library, where they can take a settle's rest; else from their own."""
+    if not envs.VLLM_V41_LATE6:
+        return None
+    from vllm.model_executor.kernels import v41late6_bind
+
+    return v41late6_bind.library()
+
+
+def _router_library() -> CDLL | None:
+    """choose6's: with VLLM_V41_PLAN6 the build that makes the experts' plan and can take a settle's rest too."""
+    if not envs.VLLM_V41_PLAN6:
+        return _host()
+    from vllm.model_executor.kernels import v41choose6_bind
+
+    return v41choose6_bind.plan_library()
+
+
+def _attention_library() -> CDLL | None:
+    """turn6's: with VLLM_V41_QUICK6 the quicker program for the same launch, which can take a settle's rest too."""
+    if not envs.VLLM_V41_QUICK6:
+        return _host()
+    from vllm.model_executor.kernels import v41turn6_bind
+
+    return v41turn6_bind.quick_library()
+
+
+def _take() -> Late | None:
+    """What the settle before this launch has left to it."""
+    global _late
+    late, _late = _late, None
+    return late
+
+
+def not_needed() -> None:
+    """VLLM_V41_TWICE: board P's first pass ends before the coda. The settle before the cut has left the coda's first coefficients to an
+    attention that does not come, and nobody reads them: the state is the residual and its ``pre``, and both are written."""
+    global _late
+    _late = None
+
+
+def nothing_left(where: str) -> None:
+    """Whoever reads a settle's coefficients, or hands the rows on, comes after the launch that makes them."""
+    if _late is not None:
+        raise RuntimeError(f"VLLM_V41_LATE6: no launch has made the last settle's coefficients before {where}")
+
+
+def _keeps_its_scores(name: str) -> None:
+    """What route_topk reads for itself, and what looks at the scores, which no longer leave the launch."""
+    from vllm.models.deepseek_v41 import model
+
+    wrong = [f"{n} not {v}" for n, v in (("VLLM_V41_ROUTE_FAST", "1"), ("VLLM_V41_ROUTE_WARPS", "4")) if os.getenv(n) != v]
+    wrong += [n for n, on in (("VLLM_V41_PRED_STATS", model._PRED_STATS), ("VLLM_V41_SKIP_SUBST", model._SKIP_SUBST)) if on]
+    if wrong:
+        raise ValueError(f"{name} cannot run with {', '.join(wrong)}")
+
+
+def _prepare_keys(device: torch.device, attentions: Iterable[V41Attention]) -> None:
+    """Each source layer's two projections a second time, in the order its launch reads them."""
+    from vllm.model_executor.kernels.v41keys6_bind import Keys6, library, new_work
+
+    lib, sources = library(), [a for a in attentions if hasattr(a, "compressor")]
+    work = new_work(lib, device)
+    for a in sources:
+        c, i = a.compressor, a.indexer
+        gate = c.wgate.weight if c.ratio == 2 else None
+        a.keys6 = Keys6(lib, c.wkv.weight, gate, c.norm.weight, i.wk.weight, i.k_norm.weight, work)
+    packs = [a.keys6.pack.numel() * 2 for a in sources if a.keys6.pack is not None]
+    logger.info("VLLM_V41_KEYS6: source layers %s, %.0f MiB on this card", [a.layer for a in sources], sum(packs) / 2**20)
+
+
+def _prepare_down(device: torch.device, shared: Mapping[int, V41SharedMLP]) -> None:
+    """The shared experts' second matrices as codes, each checked against the FP16 matrix the loader made, which then goes."""
+    from vllm.distributed import get_tensor_model_parallel_rank
+    from vllm.model_executor.kernels.v41downq_bind import HIDDEN, WIDTH, WORDS, Matrix, library, pack, sources, whole
+
+    library()
+    card = get_tensor_model_parallel_rank()
+    words = torch.empty(len(shared), WORDS, dtype=torch.int32, device=device)
+    room = torch.empty(HIDDEN, WIDTH, dtype=torch.float16, device=device)
+    for place, (layer, expert) in zip(words, shared.items(), strict=True):
+        if layer not in sources:
+            raise RuntimeError(f"VLLM_V41_DOWN_Q5: the loader has left no codes for layer {layer}")
+        planes = pack(sources[layer], card).within(place)
+        if not torch.equal(whole(planes, room).view(torch.int16).cpu(), expert.down_proj.weight.data.view(torch.int16).cpu()):
+            raise RuntimeError(f"VLLM_V41_DOWN_Q5: layer {layer}'s codes do not give the loader's weights")
+        expert.matrix = Matrix(planes, room)
+        del expert.down_proj.weight  # nothing else multiplies by it: whoever tries finds no weight
+        expert.down_proj._modules.pop("_sm70_dense_state", None)  # the dense provider's own hold on the same matrix
+    sources.clear()
+    held = words.numel() * 4 + room.numel() * 2
+    logger.info("VLLM_V41_DOWN_Q5: %d layers, %.0f MiB on this card for %.0f", len(shared), held / 2**20, len(shared) * room.numel() * 2 / 2**20)
+
+
+def ask(indexer: V41Indexer, low: Tensor, x: Tensor, angles: Tensor | None) -> tuple[Tensor, Tensor] | None:
+    """The index search's queries and weights for the six rows of a target's graph; None: the indexer's own launches."""
+    if not envs.VLLM_V41_ASK6 or x.shape != (ROWS, HIDDEN) or not torch.cuda.is_current_stream_capturing():
+        return None
+    if angles is None:
+        raise RuntimeError("VLLM_V41_ASK6 needs the step's angles")
+    from vllm.model_executor.kernels.v41ask6_bind import ask6
+
+    return ask6(low, indexer.wq_b.weight, angles[:ROWS], x, indexer.weights_proj.weight)
+
+
+def own_rows(attention: V41Attention, x: Tensor, positions: Tensor, valid: Tensor, store: V41PackedKV) -> tuple[Tensor, Tensor] | None:
+    """A source layer's rows and keys into the store; returns both as FP16, turned. None: the caller's own launches."""
+    keys6 = attention.keys6
+    if keys6 is None or x.shape != (ROWS, HIDDEN) or not torch.cuda.is_current_stream_capturing():
+        return None
+    from vllm.model_executor.kernels.v41keys6_bind import Unfinished
+
+    angles, layer = attention.shared.step_angles(True), attention.layer
+    if angles is None:
+        raise RuntimeError("VLLM_V41_KEYS6 needs the step's angles")
+    pair = None
+    if attention.ratio == 2:  # the slot in use has its own
+        state = attention.compressor.state
+        pair = Unfinished(state.partial, state.candidates, state.metadata, state.position)
+    host = store.host[layer] if store.rank == 0 else None
+    return keys6(x, positions, valid, angles[: ROWS + 1], pair, store.index[layer], store.hot[layer], host)
 
 
 def project(runner: SmallM, x: Tensor, norm: Tensor, eps: float) -> tuple[Tensor, Tensor] | None:
@@ -150,6 +350,46 @@ def project(runner: SmallM, x: Tensor, norm: Tensor, eps: float) -> tuple[Tensor
     out = tuple(torch.empty(ROWS, width, dtype=torch.float16, device=x.device) for width in runner.widths)
     qkv6(*_boxes, x.contiguous(), runner.codes, runner.scale, norm, eps, out)
     return out
+
+
+def choose(ffn: V41MoE, x: Tensor, plan: Plan | None = None) -> Choice:
+    """Each row's six experts and their weights; `plan`: where the plan of the experts' launches goes."""
+    from vllm.model_executor.kernels.v41choose6_bind import Live, choose6
+    from vllm.models.deepseek_v41.expert_topp import active_rule
+
+    if _choosing is None:
+        raise RuntimeError("VLLM_V41_CHOOSE6 runs after prepare")
+    if ffn.scale != 1.5 or ffn.gate.temperature != 1.0 or active_rule(ffn, ROWS) is not None:
+        raise ValueError("VLLM_V41_CHOOSE6: weights times 1.5, no temperature, no pruned routes")
+    live = None if ffn.live is None else Live(ffn.live.input_ids, ffn.live.drafts, ffn.live.dead)
+    return choose6(x.contiguous(), ffn.gate.weight, ffn.gate.bias, live, _choosing, _router_library(), late=_take(), plan=plan)
+
+
+@contextmanager
+def scores(ffn: V41MoE, x: Tensor) -> Iterator[Tensor]:
+    """What an expert layer gives its runner as the router's scores. With VLLM_V41_CHOOSE6 and the six rows of a target's
+    graph the launch has chosen already: _route returns its choice, and what the runner carries there is only the weights."""
+    chooses = envs.VLLM_V41_CHOOSE6 and ffn.routed is None and ffn.experts.top_k == TOP and x.shape == (ROWS, HIDDEN)
+    if not chooses or not torch.cuda.is_current_stream_capturing():
+        yield ffn.gate(x)
+        return
+    native, plan = ffn.experts.quant_method.native_moe, None
+    if envs.VLLM_V41_PLAN6:
+        from vllm.model_executor.kernels.v41choose6_bind import empty_plan
+        from vllm.model_executor.kernels.v41route4_bind import Routes
+
+        if native is None or native.warm is not None or native.cold is not None:
+            raise ValueError("VLLM_V41_PLAN6 needs every expert on the card")
+        plan = empty_plan(native.slot_of_expert)
+    ffn.routed = choice = choose(ffn, x, plan)
+    if plan is not None:
+        native.planned = Routes(*choice, plan.perm, plan.groups, plan.starts)
+    try:
+        yield choice.weights
+    finally:
+        ffn.routed = None
+        if plan is not None:
+            native.planned = None
 
 
 def route(ffn: V41MoE, native: NativeV41Moe, x: Tensor) -> Routes:
@@ -180,7 +420,8 @@ def partials(ffn: V41MoE, x: Tensor) -> RoutedRows:
     native.keep_routes = True
     try:
         # With its own router the scores never leave the launch; the runner only hands them on to _route.
-        routed, shared = ffn.experts.forward_partials(x, ffn.gate(x) if ffn.routed is None else ffn.routed.weights)
+        with scores(ffn, x) if ffn.routed is None else nullcontext(ffn.routed.weights) as given:
+            routed, shared = ffn.experts.forward_partials(x, given)
     finally:
         native.keep_routes = False
         ffn.routed = native.planned = None
@@ -192,9 +433,11 @@ def partials(ffn: V41MoE, x: Tensor) -> RoutedRows:
 
 def settle(
     push: PushHC6, residual: Tensor, projection: Projection | RoutedRows, post: Tensor, comb: Tensor,
-    collapse: Tensor, norm: Tensor, fn: Tensor, scale: Tensor, base: Tensor,
+    collapse: Tensor, norm: Tensor, fn: Tensor, scale: Tensor, base: Tensor, *, turns: bool = False,
 ) -> tuple[Tensor, Mix]:
-    """PushHC6.transition; after the experts, and with SLIM_SETTLE6 after the attention too, in one launch."""
+    """PushHC6.transition; after the experts, and with SLIM_SETTLE6 after the attention too, in one launch. `turns`: turn6 makes the
+    attention that follows the experts; choose6, with its switch on, follows every attention."""
+    global _late
     routed = isinstance(projection, RoutedRows)
     if not routed and not envs.VLLM_V41_SLIM_SETTLE6:
         return push.transition(residual, projection, post, comb, collapse, norm, fn, scale, base)
@@ -202,12 +445,19 @@ def settle(
         raise ValueError("VLLM_V41_SLIM_SETTLE6: after the attention one projection, not a pair")
     if _work is None or not torch.cuda.is_current_stream_capturing():
         raise RuntimeError("VLLM_V41_SETTLE6 runs in the target's graphs, after prepare")
+    nothing_left("the next settle")
+    x, routes = (projection.shared, (projection.routed, projection.weights)) if routed else (projection, None)
+    if envs.VLLM_V41_LATE6 and (turns or not routed):
+        from vllm.model_executor.kernels.v41late6_bind import Half
+        from vllm.model_executor.kernels.v41late6_bind import settle6 as settle_only
+
+        out, _late = settle_only(push.peers, push.rank, x, routes, residual, post, comb, Half(collapse, norm, fn, scale, base), *_work)
+        return out, tuple(_late.mix)
     out = torch.empty(ROWS, HIDDEN, dtype=torch.float16, device=push.device)
     mix = torch.empty_like(collapse), torch.empty_like(post), torch.empty_like(comb)
     if envs.VLLM_V41_SLIM_SETTLE6:
         from vllm.model_executor.kernels.v41slims_bind import settle6
 
-        x, routes = (projection.shared, (projection.routed, projection.weights)) if routed else (projection, None)
         settle6(push.peers, push.rank, x, routes, residual, post, comb, fn, collapse, norm, scale, base, out, *mix, *_work)
         return out, mix
     torch.ops.v41dk23.settle6(
@@ -238,3 +488,27 @@ def attend(
         arguments["topk"], store.hot[source], sink, angles, arguments["ratio"], True, *_scores, out,
     )
     return out
+
+
+def turns(attention: V41Attention, tokens: int) -> bool:
+    """Whether this step's attention starts from wq_b's queries and wkv's rows as they are: what attend takes, known before the projections."""
+    ring = attention.ring_window or attention.anchor_ring
+    if not envs.VLLM_V41_TURN_ATTEND6 or tokens != ROWS or not ring or not attention.ratio or attention.shared.store is None:
+        return False
+    if attention.twice is not None:
+        return False  # a further pass of think twice corrects the queries between wq_b and their turn; the settle before it asks here too
+    return torch.cuda.is_current_stream_capturing()
+
+
+def turn_and_attend(attention: V41Attention, high: Tensor, low: Tensor, positions: Tensor, valid: Tensor, angles: Tensor | None, arguments: dict[str, Any]) -> tuple[Tensor, Tensor]:
+    """attend from what wq_b and wkv wrote; with it the rows' own window keys, good until the next launch."""
+    from vllm.model_executor.kernels.v41turn6_bind import EPS, Keys, turn6
+
+    store, source = arguments["packed"]
+    if _turning is None or angles is None or not store.direct_decode or attention.kv_norm.eps != EPS:
+        raise RuntimeError("VLLM_V41_TURN_ATTEND6 needs prepare, the step's angles, every key on the card and the norm's 1e-20")
+    keys = Keys(arguments["window_ring"], store.hot[source], arguments["topk"], arguments["ratio"])
+    out = turn6(
+        high, low, attention.kv_norm.weight, positions, valid, angles[:ROWS], keys, attention.attn_sink, _turning, _attention_library(), late=_take(),
+    )  # fmt: skip
+    return out, _turning.made[:ROWS]

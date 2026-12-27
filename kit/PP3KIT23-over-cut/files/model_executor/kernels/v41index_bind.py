@@ -2,7 +2,7 @@
 """The index search of a round's six rows over a stage's four cards (v41index.so): each row's best 512 places.
 
 Every card adds the four cards' scores for a quarter of the places, chooses among them and sends the others only what
-can still be among the best 512. The same bytes as v41decode's score_push6 and v41k23's index_select, which are seven
+can still be among the best 512. The same bytes as v41decode's score_push6 and v41astra's index_select, which are seven
 launches and give every card every score. The scores themselves are no longer made: nothing else reads them.
 
 The mailbox needs no turns, but every card must run the same searches in the same order with the same positions.
@@ -64,9 +64,10 @@ def open_box(box: int, width: int) -> None:
 
 def search6(
     boxes: Sequence[int], rank: int, width: int, q: Tensor, w: Tensor, keys: Tensor, positions: Tensor, valid: Tensor,
-    ratio: int, counts: Tensor, out: Tensor, steps: str = "four",
+    ratio: int, counts: Tensor, out: Tensor, steps: str = "four", seek: bool = False, best: bool = False,
 ) -> None:  # fmt: skip
-    """out[row]: the places of the row's best 512 keys, ascending; -1 after the last where there are fewer. width: the mailboxes' places."""
+    """out[row]: the places of the row's best 512 keys, ascending; -1 after the last where there are fewer. width: the mailboxes' places.
+    seek: VLLM_V41_SEEK6, the scores by v41seek6.so; best: VLLM_V41_BEST6, the last choice by v41best6.so. The rest of the search as it is."""
     if not keys.is_cuda or torch.cuda.get_device_capability(keys.device) != (7, 0):
         raise ValueError("v41index requires SM70")
     if len(boxes) != 4 or len(set(boxes)) != 4 or not 0 <= rank < 4 or any(not p or p % 16 for p in boxes):
@@ -74,6 +75,8 @@ def search6(
     places = keys.shape[0]
     if ratio not in SHORT or not 0 < places <= width <= WIDEST:
         raise ValueError(f"v41index: {places} places of {width}, one every {ratio}")
+    if best and steps != "four":
+        raise ValueError("v41index: BEST6 takes the place of a launch of its own")
     f16, i64 = torch.float16, torch.int64
     wanted = [
         (q, (ROWS * 8, 128), f16, 8), (w, (ROWS * 8,), f16, 2), (keys, (places, KEY), torch.uint8, 4), (positions, (ROWS,), i64, 8),
@@ -84,8 +87,19 @@ def search6(
             raise ValueError(f"v41index requires aligned contiguous {shape} {dtype} on {keys.device}, got {tuple(t.shape)} {t.dtype}")
     with torch.cuda.device(keys.device):
         at = (ct.c_void_p * len(wanted))(*(t.data_ptr() for t, *_ in wanted))
-        stream = torch.cuda.current_stream().cuda_stream
-        if rc := _library().slim_index(rank, (ct.c_void_p * 4)(*boxes), at, width, places, ratio, SHORT[ratio], STEPS[steps], stream):
+        stream, todo = torch.cuda.current_stream().cuda_stream, STEPS[steps]
+        if seek:
+            from vllm.model_executor.kernels.v41seek6_bind import COUNTS, seek6
+
+            seek6(boxes, rank, width, boxes[rank] + box_bytes(width) - 4 * COUNTS, q, w, keys, positions, valid, ratio, counts)
+            todo &= ~1
+        if best:
+            todo &= ~8
+        if rc := _library().slim_index(rank, (ct.c_void_p * 4)(*boxes), at, width, places, ratio, SHORT[ratio], todo, stream):
             raise RuntimeError(f"v41index CUDA error {rc}")
+        if best:
+            from vllm.model_executor.kernels.v41best6_bind import best6
+
+            best6(boxes[rank], width, places, positions, valid, ratio, out)
         if torch.cuda.is_current_stream_capturing():
             _witness()

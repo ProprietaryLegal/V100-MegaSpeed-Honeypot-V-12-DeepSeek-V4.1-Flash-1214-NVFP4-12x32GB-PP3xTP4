@@ -286,3 +286,203 @@ prepare = ["s4_source"]
 cxx_flags = ["-O2", "-g0"]
 ld_flags = ["-lcublas", "-lc10_cuda", "-ltorch_cuda"]
 digest = "s4"
+
+[library.v41act6]
+at = "v41act6"
+to = "vllm/model_executor/kernels/v41act6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41act6_evict]
+at = "v41act6"
+to = "vllm/model_executor/kernels/v41act6_evict.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41ask6]
+at = "v41ask6"
+to = "vllm/model_executor/kernels/v41ask6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41best6]
+at = "v41best6"
+to = "vllm/model_executor/kernels/v41best6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41choose6]
+at = "v41choose6"
+to = "vllm/model_executor/kernels/v41choose6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41dk23_ops_evict]
+at = "v41dk23_ops"
+to = "vllm/model_executor/kernels/v41dk23_ops_evict.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.8"
+digest = "sidecar"
+
+[library.v41downq]
+at = "v41downq"
+to = "vllm/model_executor/kernels/v41downq.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41five]
+at = "v41five"
+to = "vllm/model_executor/kernels/v41five.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41keys6]
+at = "v41keys6"
+to = "vllm/model_executor/kernels/v41keys6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41late6]
+at = "v41late6"
+to = "vllm/model_executor/kernels/v41late6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41late6_evict]
+at = "v41late6"
+to = "vllm/model_executor/kernels/v41late6_evict.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41lean6]
+at = "v41lean6"
+to = "vllm/model_executor/kernels/v41lean6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41open6]
+at = "v41open6"
+to = "vllm/model_executor/kernels/v41open6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41pf25_attn]
+at = "v41pf25"
+to = "vllm/model_executor/kernels/v41pf25_attn.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41pf25_norm]
+at = "v41pf25"
+to = "vllm/model_executor/kernels/v41pf25_norm.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41plan6]
+at = "v41choose6"
+to = "vllm/model_executor/kernels/v41plan6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41quick6]
+at = "v41quick6"
+to = "vllm/model_executor/kernels/v41quick6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41seek6]
+at = "v41seek6"
+to = "vllm/model_executor/kernels/v41seek6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41slimx_evict]
+at = "v41slimx"
+to = "vllm/model_executor/kernels/v41slimx_evict.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41turn6]
+at = "v41turn6"
+to = "vllm/model_executor/kernels/v41turn6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41twice6]
+at = "v41twice6"
+to = "vllm/model_executor/kernels/v41twice6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41twicemix]
+at = "v41twicemix"
+to = "vllm/model_executor/kernels/v41twicemix.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41unit6]
+at = "v41late6"
+to = "vllm/model_executor/kernels/v41unit6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41unit6_evict]
+at = "v41late6"
+to = "vllm/model_executor/kernels/v41unit6_evict.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41unpack16]
+at = "v41unpack16"
+to = "vllm/model_executor/kernels/v41unpack16.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"

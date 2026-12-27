@@ -69,6 +69,18 @@ class ContextShare:
         begin = first + rank * width
         return cls(tokens, first, width, begin, min(begin + width, tokens))
 
+    @classmethod
+    def window_first(cls, tokens: int, keep: int, rank: int) -> "tuple[ContextShare, ContextShare] | None":
+        """VLLM_V41_DRAFT_WINDOW_FIRST: the rows of ``plan`` in two parts, the
+        DRAFT_WINDOW rows the first drafts read and the rows before them.
+        None: too few rows before the window to divide; compute all at once."""
+        early, before = tokens - DRAFT_WINDOW, keep - DRAFT_WINDOW
+        if min(early, before) < MIN_SPLIT_ROWS:
+            return None
+        window, late = cls.plan(tokens, DRAFT_WINDOW, rank), cls.plan(early, before, rank)
+        assert window is not None and late is not None
+        return window, late
+
     @property
     def rows(self) -> int:
         return self.tokens - self.first

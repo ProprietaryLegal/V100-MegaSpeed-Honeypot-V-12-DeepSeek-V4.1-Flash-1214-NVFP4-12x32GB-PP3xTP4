@@ -5,9 +5,9 @@
 Off (0, the default) nothing here is used. A value of 30 cuts a prompt chunk between layers into parts of about
 30 ms, a value of 15 also between a layer's attention and its experts. Nobody else busy: no cut, today's steps.
 
-This file is the order of steps and nothing else: no engine types, no clock of its own, no tensors. It is the
-specification that was tested alone with random traffic, in the
-engine's words. The engine sends one stream of steps; every worker keeps the same ``Lanes`` and works out from the
+This file is the order of steps and nothing else: no engine types, no clock of its own, no tensors. The
+rules below were first tested in a simulation with random orders. The
+engine sends one stream of steps; every worker keeps the same ``Lanes`` and works out from the
 stream alone what its own board does in each step.
 
 Steps of the stream (``SchedulerOutput.v41_read``; None only with the switch off):
@@ -128,8 +128,8 @@ class Layout:
         return tuple(parts)
 
 
-# MEASURED (403 ms for the first board's 14 layers, 213 for the 7 layers of the second that
-# a skipped chunk runs). The second entry is for a test layout that is not released.
+# MEASURED on three stages (403 ms for the first board's 14 layers, 213 for the 7 layers of the second that
+# a skipped chunk runs), estimated for five (34 to 35 ms, two workers a card).
 LAYOUTS: dict[int, Layout] = {
     3: Layout(
         layers=(14, 14, 12), layer_ms=(29.0, 30.0, 34.0), fixed_ms=4.0,

@@ -300,7 +300,7 @@ class ModelRunnerOutput:
     # VLLM_V41_MULTI_SEQ with a batch queue: this step's drafts, so the engine
     # attaches them to the request whose step this is. None otherwise.
     v41_multi_seq_drafts: "DraftTokenIds | None" = None
-    # The confidence cut (VLLM_DSPARK_CUT_MODE shadow/on): its report
+    # DSpark cut (VLLM_DSPARK_CUT_MODE shadow/on): the cut's report
     # (vllm/v1/core/sched/dspark_cut_stats.py CutReport); None with the cut off.
     dspark_cut: Any = None
 

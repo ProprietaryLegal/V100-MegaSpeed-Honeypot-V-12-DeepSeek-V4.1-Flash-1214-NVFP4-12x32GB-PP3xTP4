@@ -76,13 +76,16 @@ class MaxCoupling:
     def _stream(self) -> int | None:
         return torch.cuda.current_stream(self.device).cuda_stream if self.device.type == "cuda" else None
 
-    def select(self, slot: int) -> None:
-        """Outside the graph, before the picks: the request slot whose guesses come next."""
+    def select(self, slot: int, request: int = 0) -> None:
+        """Outside the graph, before the picks: the request slot whose guesses come next. ``request``: its stream's key (block_check.py)."""
         if not 0 <= slot < self.slots:
             raise ValueError(f"V4.1 maximal coupling: slot {slot} of {self.slots}")
         if slot != self._slot:
             self.slot.fill_(slot)
             self._slot = slot
+
+    def checked_elsewhere(self, slot: int, request: int) -> None:
+        """The engine's keyed choice has checked this request's guesses: here they carry its noise in every round (not so in block_check.py)."""
 
     def draw(self, logits: Tensor, anchor: Tensor, temperature: Tensor, key: Tensor, positions: Tensor) -> Tensor:
         """This card's [5, n] FP16 base logits to the round's five guesses, the same on every card."""
