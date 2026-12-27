@@ -37,7 +37,8 @@ Since 2026-12-17 the build serves DeepSeek-V4.1-Flash-1214:
 - **ggml** (in [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) @ `1acee6bf`, MIT): its quantizer makes the 1214 build's dense GGUF (Q5_K); fetched
   and built by `scripts/convert.sh`.
 - **ISTA-DASLab** ([DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF) @ `ad1e8991`): the tensor names,
-  shapes and types and four integer Engram tables that the dense GGUF takes over. No weight of it is in the 1214 build.
+  shapes and types and four integer Engram tables that the dense GGUF takes over. They are in
+  `config/template.gguf.xz`, because the publisher has since replaced that revision. No weight of it is in the 1214 build.
 
 The 1017 build (until 2026-12-16):
 

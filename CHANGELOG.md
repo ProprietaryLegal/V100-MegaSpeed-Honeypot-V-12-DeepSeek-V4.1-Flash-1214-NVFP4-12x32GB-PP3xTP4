@@ -3,6 +3,10 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-27: `scripts/install.sh --convert` works again
+
+The conversion read 6 MB of names, shapes and tables from a model page whose publisher replaced the files on December 27. They are now in this repository. The converted files are the same, byte for byte, and an install without `--convert` was not affected. Reported by u/Realistic_Gap_5871.
+
 ## 2026-12-27 — Three-stage serving update
 
 Added 25 CUDA library recipes, including optional variants, and 35 settings for prompt reading, writing and returning to chats. The stop script now checks worker manifests and the executor receipt. The saved-chat store ignores cache salt. Keep separate store directories for separate users who require isolation.

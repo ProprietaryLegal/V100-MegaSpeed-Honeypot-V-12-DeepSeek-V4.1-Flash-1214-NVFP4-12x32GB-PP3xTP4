@@ -83,7 +83,7 @@ Power and clocks are yours to set. The published speeds were measured at 185 W o
 | `dense.gguf` | every other weight | [`convert/dense.py`](convert/dense.py): Q8_0 and Q5_K by ggml's own quantizer, the rest exact |
 | `drafter/` | the DSpark drafter | [`convert/drafter.py`](convert/drafter.py): its shards as they are, with a configuration of their own |
 
-The names and shapes in `dense.gguf` and four small integer tables come from a published GGUF of the model's sister release; the script reads 6 MB of it by byte range, no weight.
+The tokenizer, the names and shapes in `dense.gguf` and four small integer tables come from a published GGUF of the model's sister release. They are in this repository (`config/template.gguf.xz`), without any weight.
 The server can rank experts by use, for builds that keep some of them in host memory. Here all 15,360 are on the cards, so the script writes a file in which every count is one.
 
 ## If something goes wrong
