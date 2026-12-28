@@ -1,6 +1,10 @@
-# Volta 12X AmPLIfy: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts from the NVFP4 pack (PP3 x TP4)
+# V100 Mega Speed Honeypot: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts from the NVFP4 pack (PP3 x TP4)
+
+![V100 Mega Speed Honeypot, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 10,652 tokens a second, writes 330 on code in one chat and 727 in three, and begins to answer a next turn after 0.45 seconds](docs/img/banner.png)
 
 Built by **Nick Mermiges, Esq.**, founder of [PLI Labs](https://proprietarylegal.ai/labs.html) · [proprietarylegal.ai](https://proprietarylegal.ai)
+
+Until December 28, 2026 this build was called **Volta 12X AmPLIfy**. Old links lead here, and the model files keep that name on Hugging Face.
 
 DeepSeek-V4.1-Flash-1214 served from twelve Tesla V100 cards: three pipeline stages of four tensor-parallel cards, all
 15,360 routed experts in card memory (MXFP4 with the exact values of the NVFP4 source), eight slots for chats of up to 524,288 tokens, DSpark speculative decoding, and
@@ -11,8 +15,8 @@ SM70 fork of vLLM; its whole source with every change of this build is in [`engi
 
 ```sh
 sudo apt-get update && sudo apt-get install -y git          # Ubuntu 24.04
-git clone https://github.com/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4 volta-12x
-cd volta-12x
+git clone https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4 honeypot-12x
+cd honeypot-12x
 sudo apt-get install -y $(cat config/apt-packages.txt)
 scripts/install.sh                                          # check, compiler, engine, model, start, smoke test
 ```
@@ -201,7 +205,7 @@ The saved-chat store ignores `cache_salt`. Use separate server processes and sto
 
 [Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4) ·
 [Volta Full NVFP4](https://github.com/ProprietaryLegal/Volta-Full-NVFP4-DeepSeek-V4.1-Flash-8xV100) ·
-[Volta sPLIt](https://github.com/ProprietaryLegal/Volta-8X-AmPLIfy-DeepSeek-V4.1-Flash-1214-EXL3-8xV100-SXM2-PP2xTP4/tree/volta-split-1017) ·
+[Volta sPLIt](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/tree/volta-split-1017) ·
 [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research)
 
 ## Work with PLI Labs

@@ -1,4 +1,4 @@
-# Port a kernel on Volta 12X AmPLIfy
+# Port a kernel on the V100 Mega Speed Honeypot for DeepSeek (twelve cards)
 
 ## Library index
 

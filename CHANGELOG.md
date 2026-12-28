@@ -3,6 +3,11 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-28: new name
+
+This build is now a **V100 Mega Speed Honeypot**. It was called Volta 12X AmPLIfy. GitHub leads old links and old clones to the new address; the code, the settings and the model files are the same,
+and the model files keep their old name on Hugging Face.
+
 ## 2026-12-27: `scripts/install.sh --convert` works again
 
 The conversion read 6 MB of names, shapes and tables from a model page whose publisher replaced the files on December 27. They are now in this repository. The converted files are the same, byte for byte, and an install without `--convert` was not affected. Reported by u/Realistic_Gap_5871.

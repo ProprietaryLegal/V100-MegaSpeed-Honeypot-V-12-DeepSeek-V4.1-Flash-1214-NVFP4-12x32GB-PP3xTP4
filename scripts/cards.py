@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-EIGHT = "https://github.com/ProprietaryLegal/Volta-8X-AmPLIfy-DeepSeek-V4.1-Flash-1214-EXL3-8xV100-SXM2-PP2xTP4"
+EIGHT = "https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4"
 
 
 def refuse(text: str) -> None:

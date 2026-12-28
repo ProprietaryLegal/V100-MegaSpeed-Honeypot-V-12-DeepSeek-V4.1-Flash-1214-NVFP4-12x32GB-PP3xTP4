@@ -5,8 +5,8 @@ a folder of the clone; nothing is installed outside it except the Ubuntu package
 
 ```sh
 sudo apt-get update && sudo apt-get install -y git
-git clone https://github.com/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4 volta-12x
-cd volta-12x
+git clone https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4 honeypot-12x
+cd honeypot-12x
 sudo apt-get install -y $(cat config/apt-packages.txt)
 cp config/settings.env.example config/settings.env     # folders, port, cards: change what you need
 scripts/install.sh                                     # every step below, one after the other, to an answering server
