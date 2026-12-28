@@ -1,4 +1,4 @@
-# Port a kernel on the V100 Mega Speed Honeypot for DeepSeek (twelve cards)
+# Port a kernel on the V100 Mega Speed Honeypot V-12 for DeepSeek (twelve cards)
 
 ## Library index
 

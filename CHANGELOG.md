@@ -5,7 +5,7 @@ What changed in the build, newest first. One entry per window and per decision. 
 
 ## 2026-12-28: new name
 
-This build is now a **V100 Mega Speed Honeypot**. It was called Volta 12X AmPLIfy. GitHub leads old links and old clones to the new address; the code, the settings and the model files are the same,
+This build is now the **V100 Mega Speed Honeypot V-12**; the number is the number of cards. It was called Volta 12X AmPLIfy. GitHub leads old links and old clones to the new address; the code, the settings and the model files are the same,
 and the model files keep their old name on Hugging Face.
 
 ## 2026-12-27: `scripts/install.sh --convert` works again

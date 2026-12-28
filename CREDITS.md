@@ -1,6 +1,6 @@
 # Credits
 
-DeepSeek Honeypot 12X is PLI Labs' work: the kit that teaches the fast engine a third pipeline stage, the scheduler's
+DeepSeek Honeypot V-12 is PLI Labs' work: the kit that teaches the fast engine a third pipeline stage, the scheduler's
 spacing rule for a pipeline of three, the middle-stage memory changes, the card limit, the window driver with its
 rules, the serving form (the checks on a test port and a serving boot that sends no request),
 the probes (the four-card sum, the dense library's split count), the time budget's tools, and the measurements. It stands on the projects below. Each is credited where its code or ideas are used. If
@@ -80,7 +80,7 @@ The 1017 build (until 2026-12-16):
     kernels are our own.
   - The engine's push all-reduce (`custom_all_reduce.cuh`, Apache-2.0): the flag and fence order our exchange kernels follow.
   - Every author Volta sPLIt credits for its patch series: see its
-    [CREDITS.md](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/blob/volta-split-1017/CREDITS.md).
+    [CREDITS.md](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/blob/volta-split-1017/CREDITS.md).
 - **Dennis Vertzyas** ([dnv2003/v100-skinny](https://github.com/dnv2003/v100-skinny), MIT kernels and docs,
   Apache-2.0 fork patches): the QPN W4A16 kernels and their prepack, which reach the engine through #742, and the
   Volta bandwidth findings (the read ceiling of about 879 GB/s). Copies of some of its files are in the Volta research hub,
