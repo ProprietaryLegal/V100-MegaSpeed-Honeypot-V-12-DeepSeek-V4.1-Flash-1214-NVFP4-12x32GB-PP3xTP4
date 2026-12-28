@@ -1,6 +1,6 @@
-# V100 Mega Speed Honeypot V-12: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts from the NVFP4 pack (PP3 x TP4)
+# V100 Megaspeed Honeypot V-12: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts from the NVFP4 pack (PP3 x TP4)
 
-![V100 Mega Speed Honeypot V-12, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 14,577 tokens a second, writes 340 on code in one chat and 752 in three, and begins to answer a next turn after 0.40 seconds](docs/img/banner.png)
+![V100 Megaspeed Honeypot V-12, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 14,577 tokens a second, writes 340 on code in one chat and 752 in three, and begins to answer a next turn after 0.40 seconds](docs/img/banner.png)
 
 Built by **Nick Mermiges, Esq.**, founder of [PLI Labs](https://proprietarylegal.ai/labs.html) · [proprietarylegal.ai](https://proprietarylegal.ai)
 

@@ -1,6 +1,6 @@
 # Credits
 
-DeepSeek Honeypot V-12 is PLI Labs' work: the kit that teaches the fast engine a third pipeline stage, the scheduler's
+DeepSeek Megaspeed Honeypot V-12 is PLI Labs' work: the kit that teaches the fast engine a third pipeline stage, the scheduler's
 spacing rule for a pipeline of three, the middle-stage memory changes, the card limit, the window driver with its
 rules, the serving form (the checks on a test port and a serving boot that sends no request),
 the probes (the four-card sum, the dense library's split count), the time budget's tools, and the measurements. It stands on the projects below. Each is credited where its code or ideas are used. If

@@ -21,7 +21,7 @@ Not included: `GUESS6`, a shorter way to the drafter's guesses. Its file, `guess
 
 ## 2026-12-28: new name
 
-This build is now the **V100 Mega Speed Honeypot V-12**; the number is the number of cards. It was called Volta 12X AmPLIfy. GitHub and Hugging Face lead old links to the new address; the model files are the same.
+This build is now the **V100 Megaspeed Honeypot V-12**; the number is the number of cards. It was called Volta 12X AmPLIfy. GitHub and Hugging Face lead old links to the new address; the model files are the same.
 
 ## 2026-12-27: `scripts/install.sh --convert` works again
 
