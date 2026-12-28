@@ -64,10 +64,10 @@ def measured(rows: int, width: int, tile: int, ratio: int) -> bool:
 
     Count padded queries. Keep the original 19 wins at 126,852–130,000
     keys. Ratio two and short multiples of 256 had no reliable advantage.
-    In followup_board.py lengths, 31/36 cases cleared the off spread in all
+    At the lengths of follow-ups, 31/36 cases cleared the off spread in all
     five pairs of 16 calls. The first off lap was discarded. The prefix
-    repeated 4,092 captured keys. Median savings in ms for 465 rows on Y/P
-    and for 900/2,588 rows on each layer were
+    repeated 4,092 captured keys. Y is the second board, P the third. Median
+    savings in ms for 465 rows on Y/P and for 900/2,588 rows on each were
 
         keys     465 Y/P     Y900   P516   Y2588  P540
         40000   1.08/1.09     .03   -.20     .40  -.33
@@ -214,7 +214,7 @@ class IndexPlace(Kernels):
             and MIN_KEYS <= width <= MAX_KEYS
             and not (
                 rows == 256 and width <= 1 << 18
-            )  # One full tile won upstream at 256 rows (few1).
+            )  # One full tile won at 256 rows in an earlier build of ours.
             and keys.dtype == torch.uint8
             and keys.shape[1:] == (KEY_BYTES,)
             and tile >= TILE

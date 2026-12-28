@@ -17,7 +17,7 @@ Repaired: tool calls with a slightly wrong tag were lost or cut, and calls that 
 
 `scripts/start.sh` checks that each of the new parts is at work. Chats saved by the server of December 27 are not taken up again, because a saved chat belongs to one set of settings; give the new server an empty `STORE_DIR`.
 
-Not included: `GUESS6`, a shorter way to the drafter's guesses. It needs a file made from the model's weights, made writing slower, and is off.
+Not included: `GUESS6`, a shorter way to the drafter's guesses. Its file, `guess6.pt`, is not part of this repository; the setting made writing slower and is off.
 
 ## 2026-12-28: new name
 

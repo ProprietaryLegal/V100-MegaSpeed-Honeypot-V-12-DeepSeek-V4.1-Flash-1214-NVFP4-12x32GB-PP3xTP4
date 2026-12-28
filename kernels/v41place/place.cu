@@ -9,7 +9,7 @@
 // Same products in the same chain, same roundings, same order of the last sum: the same bits. Left out are three of four reads of the keys, three of four
 // bytes over the links, and the launch that added four partials (v41pf23_take, v41pf23_long_take).
 //
-// score's arithmetic, tables and order of the sum follow this build's v41pf23_index.cu, v41pf23_long.cu and index_packed.cu; pick is v41astra's
+// score's arithmetic, tables and order of the sum follow this build's v41pf23_index.cu and v41pf23_long.cu and its search of packed keys; pick is v41astra's
 // index_sparse with a stride, up to 524,288 keys and any number of rows.
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>

@@ -107,7 +107,7 @@ def speculator(on, spare=0):
     s._run_model = lambda n, *a, **k: torch.zeros(n, 16)
     s._shard_accept = lambda *a: calls.append(("accept", float(a[1]))) or (torch.zeros(1, 6, dtype=torch.int64), torch.ones(1, dtype=torch.int32))
     s._shard_accept = type("Accept", (), {"count": COUNT, "__call__": staticmethod(s._shard_accept)})()
-    s._model_state = SimpleNamespace(temperature_np=np.zeros(SLOTS, np.float32), keys_gpu=torch.arange(1000, 1000 + SLOTS), group_plan=None)
+    s._model_state = SimpleNamespace(temperature_np=np.zeros(SLOTS, np.float32), keys_gpu=torch.arange(1000, 1000 + SLOTS), keys_np=np.arange(1000, 1000 + SLOTS), group_plan=None)
     return s, library, calls
 
 

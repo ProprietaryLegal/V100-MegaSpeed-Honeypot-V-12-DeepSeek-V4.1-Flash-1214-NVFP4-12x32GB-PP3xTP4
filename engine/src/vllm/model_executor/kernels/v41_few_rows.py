@@ -8,7 +8,7 @@ makes tiles of 64 x 64, 64 x 96 or 128 x 64 outputs with the same chain of
 additions as the cuBLAS programs of fixed_blas.EXACT, so with the bytes of the
 packed multiply in an earlier test (65 to 1,100).
 
-FORMS keeps the short products of the upstream table. Longer calls keep
+FORMS keeps the short products of the table of an earlier build of ours. Longer calls keep
 the serving choice, including CUTLASS, on this twelve-card engine.
 """
 
@@ -33,13 +33,13 @@ LIBRARY: Final = Path(__file__).with_name("v41few.so")
 LEAST: Final = 65  # a product of fewer rows was never compared
 # MEASURED on 1214, layers 8, 20 and 36, 5 paired laps of 32 layer calls each. All 45
 # laps at 128, 220 and 256 were shorter, though four sets missed the spread
-# test. All six medians at 320 and 384 were slower. Keep the switch opt-in.
+# test. All six medians at 320 and 384 were slower.
 MOST: Final = 256
 STAGE: Final = 64
 BLOCK: Final = ((64, 64), (64, 96), (128, 64))  # rows and columns of a block, by form
 
 # (k, columns, groups) maps to inclusive last counts and program numbers.
-# Upstream few6w on one V100 at 1,053 MHz included the unpacking cost.
+# Measured for an earlier build of ours on one V100 at 1,053 MHz, the unpacking cost included.
 FORMS: Final[dict[tuple[int, int, int], tuple[tuple[int, int], ...]]] = {
     (5120, 1792, 1): ((128, 0), (MOST, 1)),  # wq_a and wkv
     (5120, 1152, 1): ((MOST, 0),),  # the shared expert's gate and up

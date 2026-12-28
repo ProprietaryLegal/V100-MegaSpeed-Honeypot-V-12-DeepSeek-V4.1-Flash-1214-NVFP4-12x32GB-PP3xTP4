@@ -2,7 +2,7 @@
 
 ## December 28, 2026
 
-The manifest has 324 entries: 207 Python files, 58 libraries with their checksums, and one data file. New are fifteen settings, seven libraries and the repaired reader of tool calls ([what they do](../../README.md#before-and-after-this-release)). Two entries, `guess6.pt` and its checksum, are not published: the file is made from the model's weights, and its setting, `GUESS6`, is off.
+The manifest has 324 entries: 207 Python files, 58 libraries with their checksums, and one data file. New are fifteen settings, seven libraries and the repaired reader of tool calls ([what they do](../../README.md#before-and-after-this-release)). Two entries, `guess6.pt` and its checksum, are not part of this repository; the setting, `GUESS6`, made writing slower and is off.
 
 ## December 27, 2026
 

@@ -143,7 +143,7 @@ def one_end(cards) -> tuple[chunk.ChunkHandoff, list]:  # noqa: F811
     lane = object.__new__(chunk.ChunkHandoff)
     lane.rounds, lane.lane, lane.max_rows, lane.taken, lane.tp, lane.incoming = rounds(1), "long", 4096, 0, rounds(1).tp, chunk.Nothing()
     landed: list = []
-    lane.bulk_take = SimpleNamespace(land=landed.append)
+    lane.bulk_take, lane.early_take = SimpleNamespace(land=landed.append), False
     lane.headers_in = chunk._Headers(SimpleNamespace(view=torch.zeros(1024, dtype=torch.int32)))
     return lane, landed
 
