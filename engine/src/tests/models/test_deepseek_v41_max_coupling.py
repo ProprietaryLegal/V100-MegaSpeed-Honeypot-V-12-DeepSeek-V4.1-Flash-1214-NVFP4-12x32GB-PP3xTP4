@@ -15,7 +15,7 @@ from vllm import envs
 from vllm.config.compilation import CUDAGraphMode
 from vllm.model_executor.kernels import v41emc_bind as emc
 from vllm.models.deepseek_v41 import dspark as dspark_model
-from vllm.models.deepseek_v41 import max_coupling, multi_rows
+from vllm.models.deepseek_v41 import draft_accept, max_coupling, multi_rows
 from vllm.models.deepseek_v41.dspark import DSparkDeepseekV41ForCausalLM
 from vllm.models.deepseek_v41.max_coupling import MaxCoupling
 from vllm.v1.spec_decode import coupled_draw
