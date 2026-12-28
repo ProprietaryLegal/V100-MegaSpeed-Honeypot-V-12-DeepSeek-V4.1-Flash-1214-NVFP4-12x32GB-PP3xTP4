@@ -33,9 +33,9 @@ If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.
 
 **What was tried.** The benchmark below ran on our installed engine of December 28. For this release we cloned the repository afresh on Ubuntu 24.04.4 and let its scripts fetch the compilers and Python packages and build everything. With those there, the build took 36 minutes on a 24-thread machine, at low priority beside other work. The engine and all 68 kernel libraries load. In the 65 kernel libraries with code for the cards, that code is the same as in the ones we benchmarked; the other three run on the processor.
 
-[WINDOW]
+`scripts/install.sh` then found everything built, started the server and got the right answers to its six test questions. One chat with a prompt of 128K tokens, twice each, read code at 14,493 and 14,554 tokens/s and wrote 342 and 341 (benchmark: 14,577 and 340), and read prose at 14,487 and 14,405 and wrote 192 both times (14,443 and 191). Both answers to each prompt were the same, the server stopped cleanly, and no card reported an error.
 
-The model files were already on the machine, checked against the published hashes. Not tried again: the 415 GB download, the conversion of the original checkpoint, the optional five-stage layout, and the 48-case benchmark on the fresh copy.
+The model files were not downloaded for this test: they were already on the machine or made there again, and each has the SHA-256 in [`config/model.txt`](config/model.txt). Not tried again: the 415 GB download, the conversion of the original checkpoint, the optional five-stage layout, and the 48-case benchmark on the fresh copy.
 
 Weights: [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4)
 @ `cfb4d6fa`, made from [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
