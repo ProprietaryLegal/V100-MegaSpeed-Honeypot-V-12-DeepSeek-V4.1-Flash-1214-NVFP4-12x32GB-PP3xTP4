@@ -4,7 +4,7 @@
 
 Built by **Nick Mermiges, Esq.**, founder of [PLI Labs](https://proprietarylegal.ai/labs.html) · [proprietarylegal.ai](https://proprietarylegal.ai)
 
-The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-4-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-4x32GB-TP4), [V-8](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4), V-12. Until December 28, 2026 this build was called **Volta 12X AmPLIfy**; old links lead here.
+The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-4-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-4x32GB-TP4), [V-8](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4), V-12. Until December 28, 2026 this build was called **Volta 12X AmPLIfy**. Old links lead here, on Hugging Face too.
 
 DeepSeek-V4.1-Flash-1214 served from twelve Tesla V100 cards: three pipeline stages of four tensor-parallel cards, all
 15,360 routed experts in card memory (MXFP4 with the exact values of the NVFP4 source), eight slots for chats of up to 524,288 tokens, DSpark speculative decoding, and
@@ -83,7 +83,7 @@ At eight chats of 1K tokens the server writes 457 tokens/s of code and 251 of pr
 
 December 27 against December 28, with the same power limits and clocks on both days, so the difference is the software's alone.
 
-Reading gained the most on long prompts: at 128K 36.8 % when one chat reads alone, and 5 % when several do. Writing gained 3 to 6 % in one chat, and at 128K 3 % with three chats and 1 to 3 % with four. Two of the 48 cases look slower, both at 8K: two chats of code write 5 % less together, and four chats of code read 10 % slower. There the server happened to read the prompts one after another on one day and together on the other, and that moves these figures more than the software does.
+Reading gained the most on long prompts: at 128K 36.8 % when one chat reads alone, and 5 % when several do. Writing gained 3 to 6 % in one chat, and at 128K 3 % with three chats and 1 to 3 % with four. Two of the 48 cases look slower by more than 1 %, both at 8K: two chats of code write 5 % less together, and four chats of code read 10 % slower. There the server happened to read the prompts one after another on one day and together on the other, and that moves these figures more than the software does.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/speed-1214-change-dark.svg">
