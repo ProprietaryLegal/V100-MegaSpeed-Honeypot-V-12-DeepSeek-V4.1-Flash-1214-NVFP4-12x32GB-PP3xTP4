@@ -8,7 +8,9 @@ Third-party material in this tree:
   their own licences. engine/NOTICE names each part, engine/LICENSES/ holds the licence texts and the list of changed and added files.
 - kernels/: SM70 kernels of this build. v41tiles/, v41pfw2/, v41dk23/, v41slim/, v41qpn576/ and v41qpnrb4/ adapt the engine's grouped SM70 MoE and QPN code, derived
   from dnv2003/v100-skinny (MIT; the notice is in each folder as LICENSE.v100-skinny). sparse_prefill/ is from philbert440/deepseek-v4.1-v100
-  (Apache-2.0) with changes. v41k/v41k.cu and v41idx/v41idx_ref.cuh are from 1CatAI/1Cat-vLLM #1277 (Apache-2.0), the first with changes. v41prefmoe/ carries its Apache-2.0 text beside it. The others are ours or follow the engine's Apache-2.0 code, as
+  (Apache-2.0) with changes. v41cut/ is a small wrapper around NVIDIA CUTLASS v4.4.2 (BSD-3-Clause, Copyright (c) 2017-2026 NVIDIA CORPORATION &
+  AFFILIATES; LICENSE.cutlass in the folder and LICENSES/BSD-3-Clause-cutlass.txt): the build fetches CUTLASS's headers, and the built library contains code
+  made from them. v41k/v41k.cu and v41idx/v41idx_ref.cuh are from 1CatAI/1Cat-vLLM #1277 (Apache-2.0), the first with changes. v41prefmoe/ carries its Apache-2.0 text beside it. The others are ours or follow the engine's Apache-2.0 code, as
   their headers say.
 - config/template.gguf.xz: the front of our dense.gguf, no weights. It holds DeepSeek's tokenizer and model settings (MIT, Copyright (c) 2023
   DeepSeek, LICENSES/MIT-DeepSeek.txt), and the tensor names, shapes and types, the chat template and four small integer tables as

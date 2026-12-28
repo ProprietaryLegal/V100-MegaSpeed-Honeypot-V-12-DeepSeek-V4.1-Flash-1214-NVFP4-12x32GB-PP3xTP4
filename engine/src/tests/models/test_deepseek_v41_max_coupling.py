@@ -73,7 +73,7 @@ def setting(monkeypatch):
         self._generate_draft(1, 5, {"draft": "metadata"}, None, None, cudagraph_runtime_mode=CUDAGraphMode.NONE), self.draft_tokens[:1])[1])
 
 
-def speculator(on):
+def speculator(on, spare=0):
     calls = []
     d = DSparkDeepseekV41ForCausalLM.__new__(DSparkDeepseekV41ForCausalLM)
     torch.nn.Module.__init__(d)
@@ -87,14 +87,17 @@ def speculator(on):
         start, rank, trust = START, 1, None
         head_input = staticmethod(lambda hidden, norm: hidden)
 
-        def __call__(self, logits, anchor, *sampled):
+        def __call__(self, logits, anchor, *sampled, out):
+            assert out is None  # VLLM_V41_DRAFT5 names a place
             calls.append(("picks", len(sampled)))
             return torch.tensor(GUESSES)
 
     d._draft_tokens = Picks()
     library = Library()
     if on:
-        d.max_coupling = MaxCoupling(d._draft_tokens, SLOTS, 1.0, [16, 32, 48, 64], library)
+        d.max_coupling = MaxCoupling(
+            d._draft_tokens, SLOTS, 1.0, [16, 32, 48, 64], library, spare
+        )
     s = V41DSparkSpeculator.__new__(V41DSparkSpeculator)
     s.draft_block, s.device, s.model, s.draft_logits, s._cut = 5, torch.device("cpu"), d, None, None
     s._round, s._paths_logged, s._shard_round, s._context_keep = None, set(), False, None
@@ -109,6 +112,8 @@ def speculator(on):
 
 
 def one_round(s, temperature, **states):
+    start = states.get("start", 300)
+    s.sample_pos = torch.arange(start + 1, start + 6)
     s.temperature[SLOT] = temperature
     s._model_state.temperature_np[SLOT] = temperature
     idx = np.array([SLOT], dtype=np.int32)
@@ -120,8 +125,15 @@ def one_round(s, temperature, **states):
     sampler = SimpleNamespace(compute_nans=False, sampling_states=sampling, logprob_token_ids_state=SimpleNamespace(max_num_token_ids=lambda i: 0),
                               logit_bias_state=SimpleNamespace(use_logit_bias=off), penalties_state=SimpleNamespace(use_penalty=off),
                               bad_words_state=SimpleNamespace(num_bad_words=SimpleNamespace(np=np.zeros(SLOTS, int))))
-    batch = SimpleNamespace(num_reqs=1, num_tokens=6, num_draft_tokens=5, idx_mapping_np=idx, positions=torch.arange(300, 306), has_structured_output_reqs=False,
-                            input_ids=torch.tensor([42, *s.draft_tokens[0].tolist()], dtype=torch.int32))
+    batch = SimpleNamespace(
+        num_reqs=1,
+        num_tokens=6,
+        num_draft_tokens=5,
+        idx_mapping_np=idx,
+        positions=torch.arange(start, start + 6),
+        has_structured_output_reqs=False,
+        input_ids=torch.tensor([42, *s.draft_tokens[0].tolist()], dtype=torch.int32),
+    )
     model = SimpleNamespace(local_logits=lambda hidden, n: aligned(6, n, dtype=torch.float16))
     return s._accept_from_shards(model, SimpleNamespace(sampler=sampler, synthetic_conditional_rates=None, num_speculative_steps=5), torch.zeros(6, 16), batch,
                                  states.get("grammar"))
@@ -151,6 +163,48 @@ def test_steps_with_more_than_a_temperature_go_the_old_way(setting, states):
     s, library, calls = speculator(True)
     assert one_round(s, 0.5, **states) is None  # try_sample_target then checks the shared draws, as before
     assert [x[0] for x in library.seen] == ["open", "draw"] and calls == []
+
+
+@pytest.mark.parametrize("switch", ["0", "1"])
+def test_the_checks_read_the_temperature_from_card_memory(setting, monkeypatch, switch):
+    """VLLM_V41_ACCEPT_TEMP: the same value for both checks, never the sampler's host tensor, and a launch of its own only when it changes."""
+    monkeypatch.setenv("VLLM_V41_ACCEPT_TEMP", switch)
+    given, filled = [], []
+
+    def launch(boxes, rank, logits, start, temperature, key, positions, drafts, scratch, arrived, tokens, kept, dead):
+        given.append((temperature.data_ptr(), float(temperature)))
+        tokens.zero_(), kept.fill_(1)
+
+    monkeypatch.setattr(draft_accept, "ops", lambda: SimpleNamespace(pick_reset=lambda box, size: None, accept=launch))
+    s, library, _ = speculator(True)
+    s.model.greedy_graph = lambda hidden, anchor: torch.tensor(GUESSES)
+    accept = s._shard_accept = draft_accept.ShardAccept(START, COUNT, 1, [16, 32, 48, 64], torch.device("cpu"))
+    own = accept._own_temperature
+    fill = own.fill_
+    monkeypatch.setattr(own, "fill_", lambda x: filled.append(x) or fill(x), raising=False)
+    coupling, theirs = s.model.max_coupling, []
+    check = coupling.check
+    monkeypatch.setattr(coupling, "check", lambda logits, slot, t, *a: theirs.append(t.data_ptr()) or check(logits, slot, t, *a))
+    asked = [0.0, 0.0, 0.7, 0.7, 0.0, 1.3, 0.1]
+    for temperature in asked:
+        assert one_round(s, temperature) is not None
+    exact = [float(np.float32(t)) for t in asked]
+    checked = [x[7] for x in library.seen if x[0] == "check"]
+    assert [v for _, v in given] == [v for v in exact if v == 0] and checked == [v for v in exact if v]
+    assert len(theirs) == 4 and all((p == own.data_ptr()) == (switch == "1") for p in [*theirs, *(p for p, _ in given)])
+    assert filled == ([exact[2], 0.0, exact[5], exact[6]] if switch == "1" else [])
+
+
+def test_the_temperature_on_the_card_needs_the_check_from_the_shards(monkeypatch):
+    monkeypatch.setenv("VLLM_V41_ACCEPT_TEMP", "1")
+    monkeypatch.setenv("VLLM_V41_ACCEPT_SHARD", "0")
+    s = object.__new__(v41.V41DSparkSpeculator)
+    s.vllm_config, s._cut, s.parallel_drafting_token_id = SimpleNamespace(scheduler_config=SimpleNamespace(max_num_seqs=8)), None, 77
+    done = lambda *a: None  # noqa: E731
+    s.model = SimpleNamespace(prepare_draft_tokens=done, prepare_max_coupling=done, prepare_draft_chain=done, prepare_draft5=done, prepare_guess6=done, draft5=None, max_coupling=None)
+    monkeypatch.setattr(v41.DSparkSpeculator, "load_model", done)
+    with pytest.raises(ValueError, match="ACCEPT_TEMP needs"):
+        s.load_model(None)
 
 
 def test_off_is_the_path_there_was(setting):
@@ -209,3 +263,137 @@ def test_the_count_of_foreign_guesses_is_looked_at_without_waiting(setting, monk
         c._watch()
     assert said == [5]
     assert emc.MAIL_BYTES == 16 + 2 * 4 * 11 * 16 and v41.V41DSparkSpeculator is not None
+
+
+def test_a_copied_round_is_checked_by_the_targets_own_draw(setting):
+    """
+    VLLM_V41_COPY_AHEAD: a guess the drafter did not draw has no scores; the guesses
+    behind the round are drawn as ever.
+    """
+    s, library, calls = speculator(True, spare=max_coupling.SPARE)
+    s.copied_round = True
+    one_round(s, 0.5)
+    assert [x[0] for x in library.seen] == ["open", "draw"] and calls == [
+        ("accept", 0.5)
+    ]
+
+
+def test_rounds_sent_early_leave_the_scores_they_may_go_back_to(setting):
+    """
+    Flights of random length in two slots, a third writes between them: a check is
+    given the set its guesses were drawn into, and nothing was drawn into it since.
+    """
+    s, library, _ = speculator(True, spare=max_coupling.SPARE)
+    c, dice, holds, last = s.model.max_coupling, np.random.default_rng(1), {}, {}
+    one, key, five = (
+        torch.ones(1),
+        torch.zeros(1, dtype=torch.int64),
+        torch.zeros(5, dtype=torch.int64),
+    )
+    drawn, back = 0, 0
+
+    def draw(slot, start):
+        nonlocal drawn
+        c.select(slot)
+        c.draw(aligned(5, COUNT, dtype=torch.float16), key, one, key, five)
+        drawn += 1
+        holds[library.seen[-1][4]] = last[slot] = (slot, start, drawn)
+
+    def check(slot, start):
+        c.check(
+            aligned(6, COUNT, dtype=torch.float16),
+            slot,
+            one,
+            key,
+            torch.zeros(6, dtype=torch.int64),
+            torch.zeros(6, dtype=torch.int32),
+            6,
+        )
+        assert holds[library.seen[-1][3]] == last[slot], (
+            f"slot {slot} at {start}: its set holds {holds[library.seen[-1][3]]}"
+        )
+
+    at = [100, 200, 300, 400]
+    for slot in range(SLOTS):
+        draw(slot, at[slot])
+    for _ in range(400):
+        slot, start = int(dice.choice(SLOTS, p=[0.4, 0.4, 0.1, 0.1])), 0
+        at[slot] += int(dice.integers(1, 7))
+        start = at[slot]
+        check(slot, start)
+        draw(
+            slot, start
+        )  # a plain round: checked with the slot's guesses, then new ones
+        rounds, early = [last[slot]], int(dice.integers(0, 3)) if slot < 2 else 0
+        for k in range(
+            early + int(early == 2) * int(dice.integers(0, 6))
+        ):  # one lands, one more is sent
+            c.keep_guesses(slot, start + 6 * (k + 1))
+            draw(slot, start + 6 * (k + 1))
+            rounds.append(last[slot])
+        if (
+            early and dice.random() < 0.7
+        ):  # the round one or two before the newest did not go as counted on
+            last[slot] = rounds[-1 - int(dice.integers(1, min(3, len(rounds))))]
+            c.go_back(slot, last[slot][1])
+            back += 1
+        at[slot] = last[slot][1]
+        assert len(set(c.bank)) == SLOTS
+    assert back > 80
+
+
+def test_going_back_further_than_two_rounds_is_refused(setting):
+    s, _, _ = speculator(True, spare=max_coupling.SPARE)
+    c = s.model.max_coupling
+    for k in range(1, 4):
+        c.keep_guesses(SLOT, 300 + 6 * k)
+    with pytest.raises(RuntimeError, match="are gone"):
+        c.go_back(SLOT, 300)
+
+
+def test_a_block_draw_cannot_be_used_for_a_copied_round(monkeypatch):
+    model = DSparkDeepseekV41ForCausalLM.__new__(DSparkDeepseekV41ForCausalLM)
+    torch.nn.Module.__init__(model)
+    model._draft_tokens = None
+    monkeypatch.setenv("VLLM_V41_MAX_COUPLING", "1")
+    monkeypatch.setenv("VLLM_V41_COPY_AHEAD", "8")
+    monkeypatch.setenv("VLLM_V41_BLOCK_CHECK", "1")
+    with pytest.raises(ValueError, match="COPY_AHEAD.*BLOCK_CHECK"):
+        model.prepare_max_coupling(8)
+
+
+def test_consecutive_copies_use_distinct_target_positions(setting, monkeypatch):
+    """Observe the actual arguments to the acceptance launch across two rounds."""
+    monkeypatch.setenv("VLLM_V41_ACCEPT_TEMP", "1")
+    draws = []
+
+    def launch(
+        boxes,
+        rank,
+        logits,
+        start,
+        temperature,
+        key,
+        positions,
+        drafts,
+        scratch,
+        arrived,
+        tokens,
+        kept,
+        dead,
+    ):
+        draws.extend((key.item(), p, temperature.item()) for p in positions.tolist())
+        tokens.zero_()
+        kept.fill_(6)
+
+    ops = SimpleNamespace(pick_reset=lambda box, size: None, accept=launch)
+    monkeypatch.setattr(draft_accept, "ops", lambda: ops)
+    s, library, _ = speculator(True, spare=max_coupling.SPARE)
+    s._shard_accept = draft_accept.ShardAccept(
+        START, COUNT, 1, [16, 32, 48, 64], torch.device("cpu")
+    )
+    s.copied_round = True
+    for start in (300, 306):
+        one_round(s, 0.5, start=start)
+    assert draws == [(1000 + SLOT, i, 0.5) for i in range(300, 312)]
+    assert [x[0] for x in library.seen] == ["open", "draw", "draw"]

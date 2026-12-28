@@ -129,15 +129,15 @@ class DraftTokens:
 
     def __call__(self, logits: Tensor, anchor: Tensor, temperature: Tensor | None = None,
                  key: Tensor | None = None, positions: Tensor | None = None,
-                 temperature_scale: float = 1.0) -> Tensor:
-        """This card's [5, n] FP16 base logits to the five tokens, the same on every card.
+                 temperature_scale: float = 1.0, out: Tensor | None = None) -> Tensor:
+        """This card's [5, n] FP16 base logits to the five tokens, the same on every card. ``out`` [5]: where they go.
 
         With live rows the drafts not worth a row are DEAD; ``head_input`` ran just before.
         """
         if temperature is None:
             temperature, key, positions = self.greedy, self.no_key, self.no_positions
         anchor = anchor.reshape(-1)[:1].to(torch.int64)
-        tokens = torch.empty(STEPS, dtype=torch.int64, device=logits.device)
+        tokens = torch.empty(STEPS, dtype=torch.int64, device=logits.device) if out is None else out
         extra = () if self.trust is None else (self.trust, self.trust_embed, self.row_cost, DEAD)
         self.op.tokens(self.boxes, self.rank, logits, self.start, self.code, self.row, self.weight,
                        self.embed, self.table, self.error, anchor, temperature, temperature_scale,

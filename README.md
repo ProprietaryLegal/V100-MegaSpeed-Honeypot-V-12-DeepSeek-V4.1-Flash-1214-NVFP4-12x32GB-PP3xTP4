@@ -21,7 +21,7 @@ sudo apt-get install -y $(cat config/apt-packages.txt)
 scripts/install.sh                                          # check, compiler, engine, model, start, smoke test
 ```
 
-The [converted model](https://huggingface.co/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4) is ready to download.
+The [converted model](https://huggingface.co/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4) is ready to download.
 `scripts/install.sh` builds the engine and 61 kernel libraries, then runs `scripts/model.sh` to download 415 GB and check each file against [its SHA-256](config/model.txt).
 For the model alone, run `scripts/model.sh`. To convert the original checkpoint yourself, use `scripts/install.sh --convert`.
 

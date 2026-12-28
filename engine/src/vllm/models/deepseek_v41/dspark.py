@@ -38,11 +38,17 @@ from .attention_ops import attend_draft_latents, insert_context_slots
 from . import group_step, multi_rows
 from .block_check import build as build_block_check
 from .contract import require_one_split, validate_runtime_geometry
+from .draft5 import Draft5, DraftRound, Window
+from .draft5 import build as build_draft5
+from .tail6 import Prepared
+from .tail6 import build as build_tail6
 from .draft_chain import DraftChain
 from .draft_chain import build as build_draft_chain
 from .draft_tokens import DraftTokens
 from .draft_tokens import build as build_draft_tokens
 from .fp8_linear import V41Fp8LinearMethod
+from .guess6 import Guess6
+from .guess6 import build as build_guess6
 from .markov_fused import MarkovGreedy, markov_bias
 from .markov_shard import MarkovShardGreedy
 from .max_coupling import MaxCoupling
@@ -358,6 +364,9 @@ class DSparkDeepseekV41ForCausalLM(nn.Module):
     has_own_lm_head = False
     draft_id_to_target_id = None
     max_coupling: MaxCoupling | None = None  # VLLM_V41_MAX_COUPLING
+    draft5: Draft5 | None = None  # VLLM_V41_DRAFT5
+    tail: Prepared | None = None  # VLLM_V41_TAIL6
+    guess: Guess6 | None = None  # VLLM_V41_GUESS6
 
     def __init__(self, *, vllm_config, prefix=""):
         super().__init__()
@@ -520,13 +529,13 @@ class DSparkDeepseekV41ForCausalLM(nn.Module):
             self.lm_head, self.model.norm(hidden_states).to(torch.float16), bias=None
         )
 
-    def _picks(self, hidden_states, anchor, *sampled):
-        """VLLM_V41_DRAFT_TOKENS: last norm, output head and the five picks."""
+    def _picks(self, hidden_states, anchor, *sampled, out=None):
+        """VLLM_V41_DRAFT_TOKENS: last norm, output head and the five picks, into ``out`` if given."""
         x = self._draft_tokens.head_input(hidden_states, self.model.norm.weight.data)
         logits = self.lm_head.quant_method.apply(self.lm_head, x, bias=None)
         if sampled and self.max_coupling is not None:
-            return self.max_coupling.draw(logits, anchor, *sampled[:3])
-        return self._draft_tokens(logits, anchor, *sampled)
+            return self.max_coupling.draw(logits, anchor, *sampled[:3], out=out)
+        return self._draft_tokens(logits, anchor, *sampled, out=out)
 
     def _greedy_draft(self, hidden_states, anchor):
         if self._draft_tokens is not None:
@@ -726,6 +735,41 @@ class DSparkDeepseekV41ForCausalLM(nn.Module):
         if envs.VLLM_V41_DRAFT_CHAIN:
             self.model.chain = build_draft_chain(self.model)
 
+    def prepare_draft5(self, placeholder: int) -> None:
+        """VLLM_V41_DRAFT5=1: after prepare_draft_chain and prepare_max_coupling, whose matrices and scores it reads.
+        ``placeholder``: the token that stands in the four rows behind the last one written."""
+        if not envs.VLLM_V41_DRAFT5:
+            return
+        chain, coupling = self.model.chain, self.max_coupling
+        if chain is None or coupling is None or envs.VLLM_V41_BLOCK_CHECK:
+            raise ValueError("VLLM_V41_DRAFT5 needs VLLM_V41_DRAFT_CHAIN=1 and VLLM_V41_MAX_COUPLING=1, without VLLM_V41_BLOCK_CHECK")
+        self.draft5 = build_draft5(chain.layers, chain.norm, chain.rope, self.model.embed_tokens, coupling.slot, placeholder)
+
+    def prepare_tail6(self) -> None:
+        """VLLM_V41_TAIL6=1: after prepare_draft5, whose first launch then takes a round's books and the drafter's keys as well."""
+        if not envs.VLLM_V41_TAIL6:
+            return
+        if self.draft5 is None or not envs.VLLM_V41_ACCEPT_SHARD:
+            raise ValueError("VLLM_V41_TAIL6 needs VLLM_V41_DRAFT5=1 and VLLM_V41_ACCEPT_SHARD=1, which chooses a round's tokens on the card")
+        model = self.model
+        self.tail = build_tail6(self.draft5.library, model.main_proj, model.main_norm.weight.data, [layer.attn.wkv for layer in model.layers])
+
+    def prepare_guess6(self) -> None:
+        """VLLM_V41_GUESS6=1: after prepare_draft5, whose graph then ends in two launches that do not read the head whole."""
+        if not envs.VLLM_V41_GUESS6:
+            return
+        if self.draft5 is None or not envs.VLLM_V41_LIVE_ROWS:
+            raise ValueError("VLLM_V41_GUESS6 needs VLLM_V41_DRAFT5=1 and VLLM_V41_LIVE_ROWS, for it also says which guesses are worth a row")
+        assert self._draft_tokens is not None and self.max_coupling is not None
+        self.guess = build_guess6(self.draft5, self._draft_tokens, self.max_coupling, self.lm_head, self.model.norm.weight.data)
+
+    def draft_round(self, windows: list[Window], predicted: torch.Tensor, guesses: torch.Tensor) -> DraftRound:
+        """VLLM_V41_DRAFT5: one request's round in the proposer's own buffers, which keep their addresses."""
+        from vllm.v1.spec_decode.coupled_draw import DRAFT_TEMP_SCALE
+
+        assert self.draft5 is not None
+        return DraftRound(self.draft5, self._picks, DRAFT_TEMP_SCALE, windows, predicted, guesses, self.guess)
+
     def prepare_markov_shard(self):
         """VLLM_V41_MARKOV_SHARD=1 (default 0): greedy drafts from vocab shards.
 
@@ -783,6 +827,11 @@ class DSparkDeepseekV41ForCausalLM(nn.Module):
 
     def prepare_max_coupling(self, slots: int) -> None:
         """VLLM_V41_MAX_COUPLING=1: after prepare_draft_tokens, before the coupled graph is captured."""
+        if envs.VLLM_V41_COPY_AHEAD != "0" and envs.VLLM_V41_BLOCK_CHECK:
+            raise ValueError(
+                "VLLM_V41_COPY_AHEAD cannot use VLLM_V41_BLOCK_CHECK: "
+                "block draws have no per-position scores to restore"
+            )
         if not envs.VLLM_V41_MAX_COUPLING:
             if envs.VLLM_V41_BLOCK_CHECK:
                 raise ValueError("VLLM_V41_BLOCK_CHECK needs VLLM_V41_MAX_COUPLING=1")

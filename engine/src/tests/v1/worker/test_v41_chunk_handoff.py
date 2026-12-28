@@ -197,3 +197,35 @@ def test_closing_does_not_wait_for_a_board_that_is_gone(cards, monkeypatch):  # 
 def test_rounds_refuse_a_chunk_and_chunks_need_their_own_way():
     with pytest.raises(ValueError, match="own hand-off"):
         chunk.ChunkHandoff(SimpleNamespace(chunks_apart=False), "long", 4096, True)
+
+
+def test_cone_bulk_keeps_the_full_mirror(cards, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("VLLM_V41_LAST_ROWS", "cone")
+    counts = [(1024, 640), (4092, 1664), (877, 877), (1024, 128), (513, 129)] * 3
+    full = words
+
+    def frame(index: int, rows: int) -> dict[str, torch.Tensor]:
+        tensors = full(index, rows)
+        for name in ("hidden", "pre"):
+            tensors[name] = tensors[name][-counts[index][1]:]
+        return tensors
+
+    monkeypatch.setitem(globals(), "CHUNKS", [(n, False) for n, _ in counts])
+    monkeypatch.setitem(globals(), "words", frame)
+    assert boundary(cards, True, 0.0005, 0.0005) == 0
+
+
+def test_cone_count_belongs_to_the_schedule(cards, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("VLLM_V41_LAST_ROWS", "cone")
+    lane, landed = one_end(cards)
+    step = lane._step(1, plan(0, 1024))
+    control = chunk.ShortResidual(640).wire_step(step).control()
+    damaged = control.clone()
+    damaged[1] -= 64
+    with pytest.raises(RuntimeError, match="schedule mismatch"):
+        lane._land(step, damaged)
+    with pytest.raises(RuntimeError, match="residual"):
+        lane._land(step, torch.tensor([1, 629, 0]))
+    assert not landed
+    lane._land(step, control)
+    assert landed == [[640 * 256, 640 * 16, 1024 * 16, 1024 * 8]]

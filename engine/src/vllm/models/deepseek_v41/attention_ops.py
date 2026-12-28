@@ -3,10 +3,12 @@
 """FP16 paged latent caches and bounded sparse attention for local TP4."""
 
 import contextlib
+from functools import partial
 
 import torch
 
 import vllm.envs as envs
+from vllm.model_executor.kernels import v41_index_place
 from vllm.models.deepseek_v4.common.ops.sparse_prefill_bmm import attend_gathered_keys
 from vllm.models.deepseek_v41 import prefill_fused_attn as _prefill_fused
 from vllm.models.deepseek_v41 import run_ahead
@@ -148,6 +150,10 @@ _INDEX_SIDE: dict = {}
 from vllm.models.deepseek_v41 import index_fuse  # noqa: E402
 
 _INDEX_FUSE = index_fuse.from_env()
+_INDEX_PLACE = envs.VLLM_V41_INDEX_PLACE != "0"
+_CHECK_PLACE = envs.VLLM_V41_INDEX_PLACE == "check"
+if _INDEX_PLACE and (_INDEX_FUSE is None or _INDEX_FUSE.name != "ilp4"):
+    raise ValueError("VLLM_V41_INDEX_PLACE needs VLLM_V41_INDEX_FUSE=ilp4")
 if _INDEX_FUSE is not None and not _FUSED_TOPK:
     raise ValueError("VLLM_V41_INDEX_FUSE needs VLLM_V41_INDEX_TOPK=1")
 
@@ -977,6 +983,29 @@ def _index_reduce_live(bank, partial, positions, ratio, width):
     return out[:, :width]
 
 
+def _index_suffix(
+    q: torch.Tensor, weights: torch.Tensor,
+    positions: torch.Tensor, valid: torch.Tensor, rows: int, tile: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Drop whole score tiles only. NCCL's order depends on the size of
+    the last tile and on the row within it. Pad the first tile with invalid
+    queries to keep both, even for a cut inside a tile.
+    """
+    from torch.nn.functional import pad
+
+    if not 0 < len(q) < rows or tile < 1:
+        raise ValueError(f"V41 index: {len(q)} of {rows} rows, tile {tile}")
+    before = (rows - len(q)) % tile
+    if not before:
+        return q, weights, positions, valid
+    return (
+        pad(q, (0, 0, 0, 0, before, 0)),
+        pad(weights, (0, 0, before, 0)),
+        pad(positions, (before, 0)),
+        pad(valid, (before, 0)),
+    )
+
+
 def select_packed_positions(
     q,
     weights,
@@ -988,6 +1017,7 @@ def select_packed_positions(
     *,
     top_k=512,
     bank=None,
+    sum_rows: int | None = None,
 ):
     """select_compressed_positions over packed, position-addressed index keys.
 
@@ -1072,23 +1102,46 @@ def select_packed_positions(
         else:
             index_topk(result, scores, positions, valid_tokens, ratio, top_k)
         return result
-    # Prefill: unpack the live keys once, then the reference cuBLAS path.
+    # Prefill. PLACE can consume the 68-byte store without an FP16 copy.
     if _INDEX_TILED and index_tiled._TC:
         # VLLM_V41_INDEX_TC: a prompt step is where Python runs; read the decode scorer's counters here.
         index_tiled.tc_report()
     end = run_ahead.end_position(positions) // ratio
     # At least top_k rows: a fixed result width (no per-length recompiles).
-    fp16 = torch.empty(max(end, top_k), 128, dtype=torch.float16, device=q.device)
-    _unpack_index_keys[(triton.cdiv(fp16.shape[0], 64),)](
-        keys, positions, fp16, fp16.shape[0], positions.numel(), RATIO=ratio, BN=64
-    )
-    if _INDEX_FUSE is not None:
-        return _select_fused(
-            q, weights, fp16, end, positions, valid_tokens, ratio, all_reduce, top_k
+    width = max(end, top_k)
+    table: torch.Tensor | index_fuse.PackedKeys
+    if _INDEX_PLACE and width >= v41_index_place.MIN_KEYS:
+        if width > len(keys):
+            raise ValueError(f"INDEX_PLACE needs {width} keys, store has {len(keys)}")
+        table = index_fuse.PackedKeys(
+            keys[:width], partial(_index_fp16, keys, positions, width, ratio)
         )
-    return select_compressed_positions(
-        q, weights, fp16, positions, valid_tokens, ratio, all_reduce, top_k=top_k
+    else:
+        table = _index_fp16(keys, positions, width, ratio)
+    if sum_rows is not None:
+        tile = index_fuse.today_tile(_INDEX_TILE_BYTES, heads, width)
+        q, weights, positions, valid_tokens = _index_suffix(
+            q, weights, positions, valid_tokens, sum_rows, tile
+        )
+    if _INDEX_FUSE is not None:
+        result = _select_fused(
+            q, weights, table, end, positions, valid_tokens, ratio, all_reduce, top_k
+        )
+    else:
+        result = select_compressed_positions(
+            q, weights, table, positions, valid_tokens, ratio, all_reduce, top_k=top_k
+        )
+    return result if sum_rows is None else result[-tokens:]
+
+
+def _index_fp16(
+    keys: torch.Tensor, positions: torch.Tensor, width: int, ratio: int
+) -> torch.Tensor:
+    table = torch.empty(width, 128, dtype=torch.float16, device=keys.device)
+    _unpack_index_keys[(triton.cdiv(width, 64),)](
+        keys, positions, table, width, positions.numel(), RATIO=ratio, BN=64
     )
+    return table
 
 
 _SCORE_PREFILL = envs.VLLM_V41_SCORE_PREFILL
@@ -1137,7 +1190,15 @@ def _select_fused(
 
     if torch.cuda.is_current_stream_capturing():
         raise RuntimeError("VLLM_V41_INDEX_FUSE is an eager prefill path")
-    tile = index_fuse.today_tile(_INDEX_TILE_BYTES, q.shape[1], keys.shape[0])
+    tile = index_fuse.today_tile(_INDEX_TILE_BYTES, q.shape[1], len(keys))
+    # The cut can retain the front of a reduction tile. Decide only now
+    # that its row count is known. Check mode tests the whole kernel domain.
+    if (
+        isinstance(keys, index_fuse.PackedKeys)
+        and not _CHECK_PLACE
+        and not v41_index_place.measured(len(q), len(keys), tile, ratio)
+    ):
+        keys = keys.fp16
     overlap = _index_overlap(q, tile)
     return index_fuse.select(
         q,

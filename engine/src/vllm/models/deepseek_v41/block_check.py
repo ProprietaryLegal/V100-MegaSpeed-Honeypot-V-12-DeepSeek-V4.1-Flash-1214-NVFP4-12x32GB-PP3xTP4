@@ -70,13 +70,13 @@ class BlockCheck(MaxCoupling):
         """The engine's keyed choice has checked this request's guesses, and will most likely check the next."""
         self._elsewhere[slot] = request
 
-    def draw(self, logits: Tensor, anchor: Tensor, temperature: Tensor, key: Tensor, positions: Tensor) -> Tensor:
+    def draw(self, logits: Tensor, anchor: Tensor, temperature: Tensor, key: Tensor, positions: Tensor, out: Tensor | None = None) -> Tensor:
         """This card's [5, n] FP16 base logits to the round's five guesses, the same on every card."""
         p, n = self.picks, five.GUESSES
         if logits.dim() != 2 or logits.shape[0] != n or logits.shape[1] < self.count or logits.dtype != torch.float16:
             raise ValueError(f"V4.1 block check: base logits {tuple(logits.shape)} {logits.dtype}")
         anchor = anchor.reshape(-1)[:1].to(torch.int64)
-        tokens = torch.empty(n, dtype=torch.int64, device=logits.device)
+        tokens = torch.empty(n, dtype=torch.int64, device=logits.device) if out is None else out
         a = five.Draw(
             box=(ct.c_void_p * 4)(*self.boxes), rank=self.rank, start=p.start, count=self.count, stride=logits.stride(0), vocab=len(p.embed),
             dead=DEAD, scale=self.scale, keyed=self.keyed, pitch=self.pitch, logits=logits.data_ptr(),

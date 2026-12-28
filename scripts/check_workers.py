@@ -62,6 +62,7 @@ SWITCHES = {   # name -> (the lines of a start, the lines of a first use)
     "VLLM_V41_QKV_BLAS": prompt("VLLM_V41_QKV_BLAS"),
     "VLLM_V41_WO_A_BLAS": prompt("VLLM_V41_WO_A_BLAS"),
     "VLLM_V41_JOINED_BLAS": prompt("VLLM_V41_JOINED_BLAS"),
+    "VLLM_V41_CUTLASS": prompt("VLLM_V41_CUTLASS", r"VLLM_V41_CUTLASS=1 active$"),
     "VLLM_V41_TURN_ROWS": prompt("VLLM_V41_TURN_ROWS"),
     "VLLM_V41_OWN_INPUTS": prompt("VLLM_V41_OWN_INPUTS"),
     "VLLM_V41_TURN_GATE": prompt("VLLM_V41_TURN_GATE"),
@@ -69,6 +70,7 @@ SWITCHES = {   # name -> (the lines of a start, the lines of a first use)
     "VLLM_V41_PP_EARLY": ([Line(r"VLLM_V41_PP_EARLY={v} active \(stage \d, TP rank \d\)", NOT_FIRST)], []),   # the board it leaves and the one it reaches
     "VLLM_V41_INPUTS_AHEAD": ([Line(r"VLLM_V41_INPUTS_AHEAD={v} active: ", FIRST)], []),
     "VLLM_V41_ROUND_AHEAD": ([Line(r"VLLM_V41_ROUND_AHEAD={v} active: ", FIRST)], [Line(r"VLLM_V41_ROUND_AHEAD: \d+ rounds ran before their step", FIRST)]),
+    "VLLM_V41_COPY_AHEAD": ([Line(r"VLLM_V41_COPY_AHEAD active \(runner\): rounds the scheduler gives the tokens of; ", EVERY)], []),   # a copy is not in every chat: its rounds are counted when one ends
     "VLLM_V41_ANSWER_FIRST": ([Line(r"VLLM_V41_ANSWER_FIRST=1 active: ", SAMPLES)], []),
     "VLLM_V41_DRAFT_WINDOW_FIRST": ([], [Line(r"VLLM_V41_DRAFT_WINDOW_FIRST=1 active: a prompt's last \d+ rows", SAMPLES)]),
     "VLLM_V41_OPEN6": ([Line(r"VLLM_V41_OPEN6=1 captured on SM70: ", FIRST)], []),
@@ -83,6 +85,25 @@ SWITCHES = {   # name -> (the lines of a start, the lines of a first use)
     "VLLM_V41_TWICE": ([Line(r"VLLM_V41_TWICE active: {last}, ", NOT_FIRST)], []),   # the boards that run layers again
     "VLLM_V41_TWICE6": ([Line(r"VLLM_V41_TWICE6=1 captured on SM70: ", NOT_FIRST)], []),
     "VLLM_V41_TWICE_MIX": ([Line(r"VLLM_V41_TWICE_MIX=1 captured on SM70: ", SAMPLES)], []),   # the exit rule is the last board's
+}
+
+
+SECOND = tuple(w for w in NOT_FIRST if w not in SAMPLES)
+PIECES = {   # December 28
+    "VLLM_V41_READ_HALF": ([Line(r"VLLM_V41_READ_HALF=1 active \(stage \d, TP rank \d\)", EVERY)], []),   # its "ran" comes with the first lone prompt of six whole chunks
+    "VLLM_V41_LAST_ROWS": ([], [Line(r"VLLM_V41_LAST_ROWS ran: layers \d+-\d+, ", tuple(w for w in NOT_FIRST if w.endswith("TP0")))]),
+    "VLLM_V41_FEW_ROWS": prompt("VLLM_V41_FEW_ROWS"),
+    "VLLM_V41_ENGRAM_BESIDE": ([Line(r"VLLM_V41_ENGRAM_BESIDE ran: one block waits, layers 1 and 14", FIRST)], []),
+    "VLLM_V41_NEAR6": ([Line(r"VLLM_V41_NEAR6 ran: six rows of window attention on X", FIRST)], []),
+    "VLLM_V41_PP_INPUT_FIRST": ([Line(r"VLLM_V41_PP_INPUT_FIRST=1 active \(stage \d, TP rank \d, takes ", NOT_FIRST)],
+                                [Line(r"VLLM_V41_PP_INPUT_FIRST ran: sent input then residual", SECOND), Line(r"VLLM_V41_PP_INPUT_FIRST ran: receiving six rows", SAMPLES)]),
+    "VLLM_V41_INDEX_PLACE": ([Line(r"VLLM_V41_INDEX_PLACE=1 active \(rank \d\)", EVERY)], []),   # its "ran" comes with the first follow-up inside its measured lengths
+    "VLLM_V41_DRAFT5": ([Line(r"VLLM_V41_DRAFT5=1 active: the drafter's round on v41draft5, rank \d", SAMPLES)],
+                        [Line(r"VLLM_V41_DRAFT5 ran: three draft layers, head and five ", SAMPLES)]),
+    "VLLM_V41_TAIL6": ([Line(r"VLLM_V41_TAIL6=1 active: a round's books, the drafter's keys from ", SAMPLES)], []),   # its "ran" comes with the first round nobody asks probabilities of
+    "VLLM_V41_GUESS6": ([Line(r"VLLM_V41_GUESS6=1 active: norm, head and five guesses in two launches, ", SAMPLES)], []),   # DRAFT5's graph ends in them
+    "VLLM_V41_NATIVE_PROMPT": ([], [Line(r"VLLM_V41_NATIVE_PROMPT ran: packed576, six routes on SM70", EVERY)]),
+    "VLLM_V41_RINGS_BESIDE": ([], [Line(r"VLLM_V41_RINGS_BESIDE ran: \d+ rings per slot, \d+ pinned bytes", EVERY)]),
 }
 
 
@@ -117,7 +138,7 @@ def judge(when, log_lines, adopted):
     lines = [(worker_of(line), line) for line in own_lines(log_lines) if "VLLM_V41_" in line]
     found = lambda text: {w for w, line in lines if re.search(text, line)}  # noqa: E731 - None: a line without a worker's name
     bad, said, unknown = [], [], []
-    for name, (start, use) in (SWITCHES | twelve_lines(adopted)).items():
+    for name, (start, use) in (SWITCHES | twelve_lines(adopted) | PIECES).items():
         if name not in adopted:
             if seen := found(re.escape(name) + r"(?:=\S+)? (?:active|captured|ran)\b"):
                 bad.append(f"{name} is not adopted and {len(seen)} workers say it is on")
@@ -132,6 +153,10 @@ def judge(when, log_lines, adopted):
                 bad.append(f"{name}: /{text}/ from {len(line.workers) - len(missing)} of {len(line.workers)} workers, missing {' '.join(missing[:4])}")
             else:
                 said.append(f"{name}={adopted[name]}: {len(line.workers)} of {len(line.workers)} workers {'at the start' if line in start else 'at its first use'}")
+    for name in ("VLLM_V41_COPY_AHEAD", "VLLM_V41_READ_HALF"):   # the scheduler decides, so it must say it too
+        if name in adopted:
+            times = sum(f"{name}={adopted[name]} active (scheduler)" in line for _, line in lines)
+            (said if times == 1 else bad).append(f"{name}={adopted[name]}: {times} lines of the scheduler at the start, one expected")
     if bad:
         return 1, bad + unknown
     return (2, unknown) if unknown else (0, said or ["no switch in the table is adopted and none is on"])

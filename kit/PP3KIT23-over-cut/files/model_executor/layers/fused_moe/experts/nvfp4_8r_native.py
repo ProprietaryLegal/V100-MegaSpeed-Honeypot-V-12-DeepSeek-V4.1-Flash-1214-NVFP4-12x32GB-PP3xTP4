@@ -31,6 +31,7 @@ import torch
 
 from vllm import envs
 from vllm.logger import init_logger
+from vllm.model_executor.kernels import v41_native_prompt_bind as prompt
 from vllm.model_executor.layers.fused_moe.experts.expert_pack576 import (
     FileKey, Layout, PACKED_FORMAT, PackedPack, SWITCH, requested_layout,
 )
@@ -913,6 +914,15 @@ class NativeV41Moe:
             if self.group6 and group_plan is not gplan.GroupPlan.KERNEL:
                 raise ValueError("six-row groups require the kernel group plan buffers")
             v41astra.load()
+        self.native_prompt: prompt.NativePrompt | None = None
+        if envs.VLLM_V41_NATIVE_PROMPT:
+            if (not self.group_prefill or not self.w13_k64 or not self.w2_k80
+                    or not self.tile_prefill or prefill_swiglu is not swig.Swiglu.KERNEL):
+                raise ValueError(
+                    "VLLM_V41_NATIVE_PROMPT requires resident prefill groups, "
+                    "expert tiles, W13 K64, W2 K80 and the SwiGLU kernel"
+                )
+            self.native_prompt = prompt.NativePrompt(experts, self.slot_of_expert)
         self.group_plan = group_plan
         # Built (and its kernel compiled) here, before any graph capture.
         self._planner = (
@@ -1253,10 +1263,53 @@ class NativeV41Moe:
             raise ValueError("prefill takes fp16 x [M, 5120] and top-6 ids")
         if topk_weights.dtype != torch.float32:
             raise ValueError("topk_weights must be fp32")
-        dev, s = x.device, m * TOP_K
+        dev = x.device
         trace = _PREFILL_TRACE
         started = _mark(dev) if trace is not None else 0.0
-        staged_experts, seconds_staged, seconds_iq = 0, 0.0, 0.0
+        seconds_iq = 0.0
+        iq_prefill = self.warm.prefill if self.warm is not None else None
+        if self.native_prompt is not None and prompt.supports(m):
+            y2 = self.native_prompt(x, topk_ids)
+            staged_experts, seconds_staged = 0, 0.0
+        else:
+            y2, staged_experts, seconds_staged = self._prefill_routes(
+                x, topk_ids, batch_experts
+            )
+        if shared is not None:
+            if iq_prefill is not None:
+                raise RuntimeError("VLLM_V41_FFN_SUM needs every expert on the card")
+            from vllm.model_executor.kernels.v41_layer_sums import ffn_sum
+
+            return ffn_sum(y2, topk_weights.contiguous(), shared)
+        out = torch.empty((m, HIDDEN), dtype=torch.float32, device=dev)
+        if iq_prefill is None:
+            if self.reduce_prefill and 1024 <= m <= 4096:
+                torch.ops.v41tiles.reduce_prefill(y2, topk_weights.contiguous(), out)
+            else:
+                _mtp_weighted_reduce(y2, topk_weights.contiguous(), out)
+        else:
+            # Additive partials, as in decode: the native one is this rank's
+            # K slice of every HOT and HOST route on all rows, the IQ one the
+            # full-K result of every WARM route on this rank's rows.
+            iq_ids, w_native = self._iq_routes(topk_ids, topk_weights)
+            _mtp_weighted_reduce(y2, w_native.contiguous(), out)
+            del y2  # not held across the IQ part's own workspace
+            mark = _mark(dev) if trace is not None else 0.0
+            out.add_(iq_prefill.partial(x, iq_ids, topk_weights))
+            if trace is not None:
+                seconds_iq = _mark(dev) - mark
+        if trace is not None:
+            trace.add(m, staged_experts, seconds_staged, seconds_iq, _mark(dev) - started)
+        return out
+
+    def _prefill_routes(
+        self, x: torch.Tensor, topk_ids: torch.Tensor, batch_experts: int,
+    ) -> tuple[torch.Tensor, int, float]:
+        """Original grouped projections, with staging counts for the trace."""
+        m, dev = x.size(0), x.device
+        s = m * TOP_K
+        trace = _PREFILL_TRACE
+        staged_experts, seconds_staged = 0, 0.0
         iq_prefill = self.warm.prefill if self.warm is not None else None
         flat = topk_ids.reshape(-1)
         if self.group_prefill and 0 < m <= 4096:
@@ -1361,32 +1414,7 @@ class NativeV41Moe:
             del y, xin
         assert y2 is not None
         del inter
-        if shared is not None:
-            if iq_prefill is not None:
-                raise RuntimeError("VLLM_V41_FFN_SUM needs every expert on the card")
-            from vllm.model_executor.kernels.v41_layer_sums import ffn_sum
-
-            return ffn_sum(y2, topk_weights.contiguous(), shared)
-        out = torch.empty((m, HIDDEN), dtype=torch.float32, device=dev)
-        if iq_prefill is None:
-            if self.reduce_prefill and 1024 <= m <= 4096:
-                torch.ops.v41tiles.reduce_prefill(y2, topk_weights.contiguous(), out)
-            else:
-                _mtp_weighted_reduce(y2, topk_weights.contiguous(), out)
-        else:
-            # Additive partials, as in decode: the native one is this rank's
-            # K slice of every HOT and HOST route on all rows, the IQ one the
-            # full-K result of every WARM route on this rank's rows.
-            iq_ids, w_native = self._iq_routes(topk_ids, topk_weights)
-            _mtp_weighted_reduce(y2, w_native.contiguous(), out)
-            del y2  # not held across the IQ part's own workspace
-            mark = _mark(dev) if trace is not None else 0.0
-            out.add_(iq_prefill.partial(x, iq_ids, topk_weights))
-            if trace is not None:
-                seconds_iq = _mark(dev) - mark
-        if trace is not None:
-            trace.add(m, staged_experts, seconds_staged, seconds_iq, _mark(dev) - started)
-        return out
+        return y2, staged_experts, seconds_staged
 
     def _run_cold(self, launches, names, xin, y, slot_major, split, m, batch):
         c = self.cold

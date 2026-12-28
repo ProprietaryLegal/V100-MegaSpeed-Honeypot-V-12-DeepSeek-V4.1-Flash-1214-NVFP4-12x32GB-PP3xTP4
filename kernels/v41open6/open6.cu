@@ -5,6 +5,7 @@
 //   start   _hash_request, _hash_rows, _history_candidates; for both tables _can_publish,
 //           _copy_request, _publish (deepseek_v41_engram*.py); the three pending words; and the
 //           sharded embedding with its four-card sum, spread over the four FP32 streams.
+//   door    _wait alone, in one block, for a take beside a layer.
 //   take    _wait, the MXFP4 rows to FP16, _consume.
 //   gather  the all-gather of the four quarters of the Engram projection.
 //
@@ -201,17 +202,35 @@ __device__ __forceinline__ float e2m1(unsigned code) {
   const unsigned mag = code & 7;
   return __uint_as_float(((code & 8) << 28) | (mag < 2 ? (mag ? 0x3f000000u : 0u) : (252u + mag) << 22));
 }
-__global__ void open6_take_kernel(const __grid_constant__ Open6Take a) {
+// The reader answers a request in tens of microseconds. If its process is gone nobody raises the failure
+// word, so the wait has an end of its own.
+template <bool Acquire>
+__device__ __forceinline__ void answered(const int64_t* channel, int64_t sequence) {
+  const uint64_t begin = now();
+  while ((Acquire ? acquire(channel) : peek(channel)) != sequence)
+    if (peek(channel + 1) || now() - begin >= WaitNs) trap();
+  if (!Acquire) acquire(channel);
+  if (peek(channel + 1)) trap();
+}
+// One block stands until the rows are there, in front of a take on a stream beside the round's own. A layer runs several times
+// slower beside the eighteen blocks of a take that wait, and 0.6 % beside this one (V100, 2026-12-26). It has a compute unit to
+// itself, so 256 threads: with one, blocks of the layer's launches come to the same unit, and there they are slower (1.9 %; 1.4 % with acquires).
+__global__ void __launch_bounds__(Threads) open6_door_kernel(const int64_t* channel, const int64_t* counter) {
+  if (threadIdx.x == 0) answered<false>(channel, *counter);
+  __syncthreads();
+}
+
+__global__ void open6_take_kernel(const __grid_constant__ Open6Take a, bool ready) {
   __shared__ uint4 tile[RowsEach * RowBytes / 16];
   const int tid = threadIdx.x;
   const int64_t sequence = *a.counter;
   if (tid == 0) {
-    // The reader answers a request in tens of microseconds. If its process is gone nobody
-    // raises the failure word, so the wait has an end of its own.
-    const uint64_t begin = now();
-    while (acquire(a.channel) != sequence)
-      if (peek(a.channel + 1) || now() - begin >= WaitNs) trap();
-    if (peek(a.channel + 1)) trap();
+    if (ready) {
+      // The door already acquired this sequence. No block polls beside the layer.
+      if (acquire(a.channel) != sequence || peek(a.channel + 1)) trap();
+    } else {
+      answered<true>(a.channel, sequence);
+    }
   }
   __syncthreads();
   if (tid < RowsEach * RowBytes / 16) {
@@ -288,10 +307,20 @@ extern "C" int open6_start(const Open6Start* a, cudaStream_t stream) {
   open6_start_kernel<<<Tables + a->tokens * (Supers / Each), Threads, 0, stream>>>(*a);
   return cudaGetLastError();
 }
-extern "C" int open6_take(const Open6Take* a, cudaStream_t stream) {
-  if (a->count < Heads || a->count > Rows * Heads || a->count % Heads) return cudaErrorInvalidValue;
-  open6_take_kernel<<<a->count / RowsEach, Threads, 0, stream>>>(*a);
+extern "C" int open6_door(const int64_t* channel, const int64_t* counter, cudaStream_t stream) {
+  open6_door_kernel<<<1, Threads, 0, stream>>>(channel, counter);
   return cudaGetLastError();
+}
+static int take(const Open6Take* a, cudaStream_t stream, bool ready) {
+  if (a->count < Heads || a->count > Rows * Heads || a->count % Heads) return cudaErrorInvalidValue;
+  open6_take_kernel<<<a->count / RowsEach, Threads, 0, stream>>>(*a, ready);
+  return cudaGetLastError();
+}
+extern "C" int open6_take(const Open6Take* a, cudaStream_t stream) {
+  return take(a, stream, false);
+}
+extern "C" int open6_ready(const Open6Take* a, cudaStream_t stream) {
+  return take(a, stream, true);
 }
 extern "C" int open6_gather(const Open6Gather* a, cudaStream_t stream) {
   if (a->tokens < 1 || a->tokens > Rows) return cudaErrorInvalidValue;

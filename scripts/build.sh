@@ -55,8 +55,8 @@ fi
 if ! made "$BUILD_DIR/kernels/source" "$kernels"; then
   say "the kernel libraries, reports in $BUILD_DIR/kernels"
   rm -rf "$BUILD_DIR/kernels" "$BUILD_DIR/bench"
-  "$PY" -I "$ROOT/kernels/build.py" --engine "$ROOT/engine/src" --cuda-12.8 "$CUDA_128" --cuda-12.6 "$CUDA_126" --cuda-12.4 "$CUDA_124" --out "$BUILD_DIR/kernels" \
-    --site "$VENV/lib/python3.12/site-packages" --bench "$BUILD_DIR/bench" --jobs "$JOBS"
+  "$PY" -I "$ROOT/kernels/build.py" --engine "$ROOT/engine/src" --cuda-12.8 "$CUDA_128" --cuda-12.6 "$CUDA_126" --cuda-12.4 "$CUDA_124" \
+    --cutlass "$BUILD_DIR/engine/.deps/cutlass-src/include" --out "$BUILD_DIR/kernels" --site "$VENV/lib/python3.12/site-packages" --bench "$BUILD_DIR/bench" --jobs "$JOBS"
   echo "$kernels" > "$BUILD_DIR/kernels/source"
 fi
 

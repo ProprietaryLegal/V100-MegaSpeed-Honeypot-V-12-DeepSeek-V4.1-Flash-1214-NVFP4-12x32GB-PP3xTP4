@@ -486,3 +486,59 @@ build = "recipe"
 sources = ["build.sh"]
 cuda = "12.4"
 digest = "sidecar"
+
+[library.v41_native_prompt]
+at = "v41_native_prompt"
+to = "vllm/model_executor/kernels/v41_native_prompt.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.8"
+digest = "sidecar"
+
+[library.v41cut]
+at = "v41cut"
+to = "vllm/model_executor/kernels/v41cut.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41draft5]
+at = "v41draft5"
+to = "vllm/model_executor/kernels/v41draft5.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41enter]
+at = "v41enter"
+to = "vllm/model_executor/kernels/v41enter.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41few]
+at = "v41few"
+to = "vllm/model_executor/kernels/v41few.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41near6]
+at = "v41near6"
+to = "vllm/model_executor/kernels/v41near6.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"
+
+[library.v41place]
+at = "v41place"
+to = "vllm/model_executor/kernels/v41place.so"
+build = "recipe"
+sources = ["build.sh"]
+cuda = "12.4"
+digest = "sidecar"

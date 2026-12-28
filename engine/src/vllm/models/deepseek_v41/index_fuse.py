@@ -47,6 +47,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import torch
@@ -209,10 +210,25 @@ def _today_scores(
     return torch.cat([all_reduce(t) for t in partial.split(tile)])
 
 
+@dataclass(frozen=True)
+class PackedKeys:
+    """One search's live store. Only a check or an unplaced tile decodes it."""
+
+    stored: torch.Tensor
+    restore: Callable[[], torch.Tensor]
+
+    def __len__(self) -> int:
+        return len(self.stored)
+
+    @cached_property
+    def fp16(self) -> torch.Tensor:
+        return self.restore()
+
+
 def select(
     q: torch.Tensor,
     weights: torch.Tensor,
-    keys: torch.Tensor,
+    keys: torch.Tensor | PackedKeys,
     live: int,
     positions: torch.Tensor,
     valid_tokens: torch.Tensor,
@@ -230,21 +246,26 @@ def select(
 ) -> torch.Tensor:
     """Top-k index rows of select_compressed_positions (fused-top-k branch).
 
-    keys: fp16 [K, 128] with K >= top_k (rows >= live unset); tile: today's
+    keys: FP16 [K, 128] or a view of the packed store. tile: today's
     all-reduce tile; scorer(out, q, w, keys, live) writes the per-rank head
     sums; side(tensor) -> context manager and join() for the L4 overlap;
     push: VLLM_V41_INDEX_PUSH, or None.
     """
     tokens, heads = q.shape[0], q.shape[1]
-    width = keys.shape[0]
+    width = len(keys)
+    if isinstance(keys, PackedKeys):
+        if push is None or push.place is None or side is not None:
+            raise RuntimeError(f"{KNOB}: packed scores need INDEX_PLACE on one stream")
+        if keys.stored.dtype != torch.uint8 or keys.stored.shape != (width, 68):
+            raise ValueError(f"{KNOB}: expected 68-byte packed keys")
+    elif keys.dtype != torch.float16 or keys.shape != (width, DIM):
+        raise ValueError(f"{KNOB}: needs fp16 keys [K >= top_k, {DIM}]")
     if (
         q.dtype != torch.float16
         or q.shape[2] != DIM
         or heads != HEADS
         or weights.shape != (tokens, heads)
         or weights.dtype != torch.float16
-        or keys.dtype != torch.float16
-        or keys.shape[1] != DIM
         or width < top_k
         or not 0 <= live <= width
     ):
@@ -270,15 +291,52 @@ def select(
             rows,
         )
     done = 0
-    if push is not None and push.long is not None and side is None:
-        if push.long.takes(tokens, width, tile, ratio, top_k):
-            done = push.long.select(
-                result, q, weights, keys, live, positions, valid_tokens, ratio,
-                block=rows, index_topk=index_topk,
-                today=lambda a, b: _today_scores(
-                    q[a:b], weights[a:b], keys, live, all_reduce, tile, scorer
+    if isinstance(keys, PackedKeys):
+        assert push is not None and push.place is not None
+        place = push.place
+        if place.takes(tokens, width, keys.stored, tile, ratio, top_k):
+            packed = keys
+            done = place.select(
+                result,
+                q,
+                weights,
+                packed.stored,
+                live,
+                positions,
+                valid_tokens,
+                ratio,
+                tile,
+                lambda a, b: _today_scores(
+                    q[a:b], weights[a:b], packed.fp16, live, all_reduce, tile, scorer
                 ),
             )
+            if done == tokens:
+                return result
+            if not 0 <= done < tokens or done % tile:
+                raise RuntimeError(f"{KNOB}: {done} of {tokens} splits tile {tile}")
+        keys = keys.fp16
+    if (
+        not done
+        and push is not None
+        and push.long is not None
+        and side is None
+        and push.long.takes(tokens, width, tile, ratio, top_k)
+    ):
+        done = push.long.select(
+            result,
+            q,
+            weights,
+            keys,
+            live,
+            positions,
+            valid_tokens,
+            ratio,
+            block=rows,
+            index_topk=index_topk,
+            today=lambda a, b: _today_scores(
+                q[a:b], weights[a:b], keys, live, all_reduce, tile, scorer
+            ),
+        )
     for first in range(done, tokens, rows):
         last = min(first + rows, tokens)
         if (

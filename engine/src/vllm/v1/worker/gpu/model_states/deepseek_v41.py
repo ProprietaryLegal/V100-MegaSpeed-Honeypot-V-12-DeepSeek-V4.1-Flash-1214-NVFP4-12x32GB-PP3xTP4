@@ -54,6 +54,7 @@ from vllm.distributed import get_pp_group, get_tensor_model_parallel_rank
 from vllm.distributed.ec_transfer import has_ec_transfer
 from vllm.distributed.kv_transfer import has_kv_transfer_group
 from vllm.logger import init_logger
+from vllm.models.deepseek_v41 import last_rows
 from vllm.models.deepseek_v41.non_bos_guard import BOS
 from vllm.models.deepseek_v41.run_ahead import prompt_step, runs_ahead
 from vllm.sampling_params import SamplingType
@@ -116,13 +117,14 @@ class _PrefillSkip:
     """One owner for the runtime binding, block reasons and V1 accounting."""
 
     rows: int
-    bind: Callable[[bool], None]
+    bind: Callable[[bool | last_rows.Cut], None]
     helpers: _SkipHelpers
     pooling: bool
     spec_method: str | None
     report: bool
     counter: _SkipCounter
     logged: set[str] = field(default_factory=set)
+    cone: bool = field(default_factory=last_rows.enabled)
 
     @cached_property
     def static_reasons(self) -> list[str]:
@@ -142,7 +144,7 @@ class _PrefillSkip:
         *,
         prompt_logprobs: bool,
         routed_experts: bool,
-    ) -> bool:
+    ) -> bool | last_rows.Cut:
         reasons = self.static_reasons or self.helpers.step_block_reasons(
             prompt_logprobs=prompt_logprobs, routed_experts=routed_experts
         )
@@ -157,13 +159,22 @@ class _PrefillSkip:
                     )
         n = batch.num_reqs
         scheduled = batch.num_scheduled_tokens[:n].tolist()
-        skip = not reasons and self.helpers.skip_step(
-            batch.num_computed_tokens_np[:n].tolist(), scheduled, prompt, self.rows
-        )
+        cut = None
+        if self.cone:
+            # Multi-request forwards are writing rounds. They have no cut.
+            if not reasons and n == 1:
+                cut = last_rows.plan(
+                    int(batch.num_computed_tokens_np[0]), scheduled[0], prompt[0]
+                )
+            skip = cut is not None and cut.stop == last_rows.SOURCE
+        else:
+            skip = not reasons and self.helpers.skip_step(
+                batch.num_computed_tokens_np[:n].tolist(), scheduled, prompt, self.rows
+            )
         if self.report:
             for line in self.counter.step(skip, batch.req_ids[:n], scheduled):
                 logger.info("%s: %s", self.helpers.KNOB, line)
-        return skip
+        return cut if cut is not None else skip
 
 
 def is_deepseek_v41(vllm_config: VllmConfig) -> bool:
@@ -263,6 +274,10 @@ class DeepseekV41ModelState(DefaultModelState):
         self._prefill_skip: _PrefillSkip | None = None
         self._prompt_logprobs = np.zeros(self.max_num_reqs, dtype=np.bool_)
         rows = int(getattr(inner, "_v41_skip_rows", 0))
+        if last_rows.enabled() and not (self._snapshot_hit and rows):
+            raise ValueError(
+                f"{last_rows.KNOB} needs {SNAPSHOT_HIT_KNOB}=1 and prefill skip"
+            )
         if rows > 0:
             bind = getattr(language_model, "prefill_skip_bind", None)
             if not callable(bind):
@@ -461,7 +476,9 @@ class DeepseekV41ModelState(DefaultModelState):
         store's save. VLLM_V41_ANSWER_FIRST: behind the step's answer."""
         slots, worker = self._ring_slots(), self.v41_store_worker
         assert self._ring_tracks is not None
-        first = not slots.has_ring_snapshot(slot)
+        # The blocking path times the first copy. The side stream logs its
+        # first launch itself, without stopping the card or rebinding rings.
+        first = slots.beside is None and not slots.has_ring_snapshot(slot)
         if first and self.device.type == "cuda":
             # Time the copy alone: let the forward's kernels finish first.
             torch.cuda.synchronize(self.device)

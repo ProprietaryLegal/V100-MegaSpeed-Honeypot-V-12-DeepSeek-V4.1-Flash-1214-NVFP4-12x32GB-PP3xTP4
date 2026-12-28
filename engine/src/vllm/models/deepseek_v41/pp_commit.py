@@ -39,6 +39,16 @@ class StageCommit:
     def armed(self) -> bool:
         return self._armed is not None
 
+    @property
+    def forward(self) -> tuple[str, int] | None:
+        """The armed forward: its request and first position."""
+        return self._armed
+
+    def go_back(self, req_id: str, num_computed: int) -> None:
+        """VLLM_V41_COPY_AHEAD: the forwards behind this one were thrown away and
+        its candidates are back in place: it is the armed one again."""
+        self._armed = (req_id, num_computed)
+
     def after_forward(self, req_ids, num_computed, num_prompt) -> bool:
         """After a forward. True: commit it now (a prefill forward).
 

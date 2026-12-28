@@ -24,6 +24,8 @@ class DraftTokensHandler:
         input_batch: InputBatch,
         draft_tokens: torch.Tensor,
         num_draft_tokens: int | np.ndarray | None = None,
+        *,
+        copy_to_cpu: bool = False,
     ) -> None:
         self.req_ids = input_batch.req_ids
         if num_draft_tokens is None:
@@ -47,14 +49,12 @@ class DraftTokensHandler:
             widest = num_draft_tokens
         self.num_draft_tokens = num_draft_tokens
         draft_tokens = draft_tokens[:, :widest]
-        if not input_batch.has_structured_output_reqs:
-            # No draft token validation needs to be performed by
-            # the scheduler for this batch.
+        if not input_batch.has_structured_output_reqs and not copy_to_cpu:
+            # Only the lengths are needed by the scheduler for this batch.
             self.draft_tokens_np = None
             return
 
-        # For spec decoding + structured outputs, we must transfer the
-        # draft tokens back to the scheduler for grammar validation.
+        # Grammar validation and COPY_AHEAD both need the actual ids.
         current_stream = torch.cuda.current_stream(self.device)
         self.copy_stream.wait_stream(current_stream)
         with torch.cuda.stream(self.copy_stream):

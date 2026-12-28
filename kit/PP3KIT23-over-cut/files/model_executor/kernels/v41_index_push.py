@@ -28,6 +28,7 @@ from vllm.logger import init_logger
 
 if TYPE_CHECKING:
     from .v41_index_long import IndexLong
+    from .v41_index_place import IndexPlace
 
 logger = init_logger(__name__)
 
@@ -55,6 +56,7 @@ class IndexPush:
         self.status = torch.zeros(1, dtype=torch.int32, device="cpu").pin_memory()
         self.call = 0
         self.long: IndexLong | None = None  # VLLM_V41_INDEX_LONG: past MAX_KEYS
+        self.place: IndexPlace | None = None
 
     @staticmethod
     def box_bytes(library: Path = _LIBRARY) -> int:
@@ -120,6 +122,13 @@ def active() -> IndexPush | None:
 def start(group, device: torch.device) -> None:
     """Make the boxes. Collective: the packed store of every card of a stage calls it once, at start."""
     global _ACTIVE
+    placement = envs.VLLM_V41_INDEX_PLACE
+    if placement != "0" and (
+        envs.VLLM_V41_INDEX_LONG == "0" or envs.VLLM_V41_INDEX_PUSH == "0"
+    ):
+        raise ValueError(
+            "VLLM_V41_INDEX_PLACE needs VLLM_V41_INDEX_LONG and VLLM_V41_INDEX_PUSH"
+        )
     if envs.VLLM_V41_INDEX_PUSH == "0":
         if envs.VLLM_V41_INDEX_LONG != "0":
             raise ValueError("VLLM_V41_INDEX_LONG needs VLLM_V41_INDEX_PUSH")
@@ -152,3 +161,7 @@ def start(group, device: torch.device) -> None:
         from .v41_index_long import attach
 
         attach(_ACTIVE, group, check=envs.VLLM_V41_INDEX_LONG == "check")
+    if placement != "0":
+        from . import v41_index_place
+
+        v41_index_place.attach(_ACTIVE, check=placement == "check")

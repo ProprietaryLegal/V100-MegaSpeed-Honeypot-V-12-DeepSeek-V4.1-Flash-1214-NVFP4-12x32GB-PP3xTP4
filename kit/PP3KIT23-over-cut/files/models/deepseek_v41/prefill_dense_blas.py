@@ -30,7 +30,7 @@ import torch
 from vllm.logger import init_logger
 from vllm.utils.torch_utils import direct_register_custom_op
 
-from . import dense_tm, prompt_cache, unpack16
+from . import cut_dense, dense_tm, prompt_cache, unpack16
 
 ADMITTED_ROWS = (8188,)
 ALGORITHM = -1
@@ -265,9 +265,14 @@ def _project(
         unpack16.unpack(restored, ((codes, high, scales),), 1)
     else:
         restored = _restored(output, codes, high, scales, four_k)
-    result = torch.ops.k3s4.project(
-        output.contiguous(), restored, dense_tm.wo_a_way(output), ALGORITHM
-    )
+    cut = cut_dense.program(output.shape[0], 4096, 1024, groups=2)
+    if cut is None:
+        result = torch.ops.k3s4.project(
+            output.contiguous(), restored, dense_tm.wo_a_way(output), ALGORITHM
+        )
+    else:
+        result = output.new_empty((output.shape[0], 2048))
+        cut_dense.launch(output.contiguous().flatten(1), restored, result, cut, groups=2)
     if result.untyped_storage().data_ptr() == restored.untyped_storage().data_ptr():
         raise AssertionError("S4 live output aliases an owned scratch buffer")
     if four_k and output.shape[0] not in _LOGGED_4K_ROWS:

@@ -30,6 +30,8 @@ from vllm.sequence import IntermediateTensors
 from vllm.v1.core.sched.output import SchedulerOutput
 from vllm.v1.outputs import AsyncModelRunnerOutput, ModelRunnerOutput
 from vllm.v1.worker.gpu.v41_bulk import BulkSend, BulkTake
+from vllm.v1.worker.gpu.v41_enter import SWITCH as INPUT_FIRST
+from vllm.v1.worker.gpu.v41_enter import EnterSend, EnterTake, Entry, Rail, rail
 from vllm.v1.worker.gpu.v41_hop import HopSend, HopTake, HopTensors
 
 SWITCH = "VLLM_V41_PP_LEAN_HANDOFF"
@@ -70,6 +72,7 @@ class HandoffOptions:
     six_bulk: bool = False
     # Prompt steps over 8 rows travel by v41_chunk_handoff.py, beside the rounds.
     chunks_apart: bool = False
+    input_first: bool = False
 
 
 def _requested(name: str) -> bool:
@@ -88,10 +91,12 @@ def handoff_options(lean_enabled: bool) -> HandoffOptions:
     run_ahead = envs.VLLM_V41_PP_RUN_AHEAD
     bulk = envs.VLLM_V41_PP_BULK
     six_bulk = envs.VLLM_V41_PP_SIX_BULK
+    input_first = envs.VLLM_V41_PP_INPUT_FIRST
     for name, enabled in (
         (SKIP_RESIDUAL, skip),
         (GATHER6, gather6),
         (HOP6, hop6),
+        (INPUT_FIRST, input_first),
         (RUN_AHEAD, run_ahead),
         (BULK, bulk != "0"),
         (SIX_BULK, six_bulk),
@@ -108,7 +113,12 @@ def handoff_options(lean_enabled: bool) -> HandoffOptions:
         raise ValueError(f"{HOP_STREAM_WAIT}=1 requires {HOP6}=1")
     if envs.VLLM_V41_PP_HOP_STREAM_WAIT and six_bulk:
         raise ValueError(f"{SIX_BULK}=1 leaves nothing to {HOP_STREAM_WAIT}: set one of them")
-    return HandoffOptions(ahead, timing, skip, gather6, hop6, run_ahead, bulk, six_bulk)
+    if input_first and (not hop6 or six_bulk):
+        raise ValueError(f"{INPUT_FIRST} needs {HOP6}=1 and {SIX_BULK}=0")
+    return HandoffOptions(
+        ahead, timing, skip, gather6, hop6, run_ahead, bulk, six_bulk,
+        input_first=input_first,
+    )
 
 
 _EARLY_MARK = 0x5EA5_0F75_0EA1_1E57  # in the digest of a header whose rows come in parts
@@ -369,7 +379,7 @@ class PendingReceive:
     control_submit_ns: int
     allow_mirror: bool = False
     gather6: SixRowGather | None = None
-    hop: HopTake | None = None
+    hop: HopTake | EnterTake | None = None
     bulk: BulkTake | None = None
     bulk_check: BulkCheck | None = None
 
@@ -384,7 +394,7 @@ class PendingReceive:
         timing: HostPhaseBatch | None,
         allow_mirror: bool = False,
         gather6: SixRowGather | None = None,
-        hop: HopTake | None = None,
+        hop: HopTake | EnterTake | None = None,
         bulk: BulkTake | None = None,
         bulk_check: BulkCheck | None = None,
     ) -> "PendingReceive":
@@ -411,7 +421,7 @@ class PendingReceive:
             bulk_check,
         )
 
-    def complete(self) -> dict[str, torch.Tensor]:
+    def complete(self, recorded: bool = False) -> dict[str, torch.Tensor]:
         timing = self.timing
         start = perf_counter_ns() if timing is not None else 0
         self.work.wait()
@@ -422,6 +432,8 @@ class PendingReceive:
             gather6=self.gather6 is not None,
             hop6=self.hop is not None,
         )
+        if isinstance(self.hop, EnterTake):
+            return self.hop(recorded)
         if self.hop is not None:
             taken = self.hop()
             return {field.name: getattr(taken, field.name) for field in self.schema}
@@ -497,7 +509,9 @@ class LeanIntermediateTensors(IntermediateTensors):
     def consumed(self) -> bool:
         return self._incoming is None
 
-    def for_rows(self, rows: int) -> dict[str, torch.Tensor]:
+    def for_rows(
+        self, rows: int, recorded: bool = False
+    ) -> dict[str, torch.Tensor]:
         incoming = self._incoming
         if incoming is None:
             raise RuntimeError(f"{SWITCH}: hand-off receive was already consumed")
@@ -506,7 +520,7 @@ class LeanIntermediateTensors(IntermediateTensors):
                 f"{SWITCH}: runner rows mismatch at step {incoming.step.ordinal}: "
                 f"scheduled {incoming.step.rows}, runner prepared {rows}"
             )
-        self.tensors = incoming.complete()
+        self.tensors = incoming.complete(recorded)
         # Only a header that can say "stopped" says "not stopped".
         if incoming.allow_mirror:
             self.sender_stopped = isinstance(self.tensors, MirrorOnly)
@@ -574,6 +588,7 @@ class LeanHandoff:
         max_rows: int,
         *,
         options: HandoffOptions = HandoffOptions(),
+        entry: Entry | None = None,
     ) -> None:
         cuts = {
             2: ((0, 20), (20, 40)),
@@ -668,10 +683,15 @@ class LeanHandoff:
                 f"got {options.hop6} and {options.bulk}"
             )
         self.bulk_rows = 1 if shared else 9  # the fewest rows that go by PP_BULK
-        self.hop_take: HopTake | None = None
-        self.hop_send: HopSend | None = None
+        self.hop_take: HopTake | EnterTake | None = None
+        self.hop_send: HopSend | EnterSend | None = None
+        role = rail(stage) if options.input_first else Rail.HOP
+        if options.input_first and (not options.hop6 or options.six_bulk or shared):
+            raise ValueError(f"{INPUT_FIRST} needs PP3 and dedicated HOP6 rails")
+        if (entry is not None) != (role is Rail.RECEIVE):
+            raise ValueError(f"{INPUT_FIRST} unexpected entry for {role.name}")
         if options.hop6:
-            self._open_hops(pp, tp, stage)
+            self._open_hops(pp, tp, stage, role, entry)
         self.bulk_take: BulkTake | None = None
         self.bulk_send: BulkSend | None = None
         self.bulk_check = BulkCheck() if options.bulk == "check" else None
@@ -735,7 +755,8 @@ class LeanHandoff:
             )
 
     def _open_hops(
-        self, pp: GroupCoordinator, tp: GroupCoordinator, stage: StagePlan
+        self, pp: GroupCoordinator, tp: GroupCoordinator, stage: StagePlan,
+        role: Rail, entry: Entry | None,
     ) -> None:
         """One hop to the stage before, one to the stage after, in stage order.
 
@@ -753,23 +774,31 @@ class LeanHandoff:
                 me * tp.world_size + tp.rank_in_group
             ]
             stream_wait = envs.VLLM_V41_PP_HOP_STREAM_WAIT and seat.shared
-            self.hop_take = HopTake(
-                tp.rank_in_group, pp.cpu_group, tp.cpu_group, pp.ranks[me - 1],
-                mirror, engram, stream_wait,
-            )
+            if entry is not None:
+                self.hop_take = EnterTake(
+                    tp.rank_in_group, pp.cpu_group, tp.cpu_group,
+                    pp.ranks[me - 1], entry,
+                )
+            else:
+                self.hop_take = HopTake(
+                    tp.rank_in_group, pp.cpu_group, tp.cpu_group, pp.ranks[me - 1],
+                    mirror, engram, stream_wait,
+                )
             if stream_wait:
                 logger.info(
                     "%s=1 active (stage %d, TP rank %d)",
                     HOP_STREAM_WAIT, me, tp.rank_in_group,
                 )
-        if self.send_schema:
+        if self.send_schema and role is Rail.SEND:
+            self.hop_send = EnterSend(tp.rank_in_group, pp.cpu_group, pp.ranks[me + 1])
+        elif self.send_schema:
             self.hop_send = HopSend(
                 tp.rank_in_group, pp.cpu_group, pp.ranks[me + 1],
                 "engram_rows" in stage.sends,
             )
         logger.info(
             "%s=1 active (stage %d, TP rank %d, takes %s, sends %s)",
-            HOP6, me, tp.rank_in_group,
+            HOP6 if role is Rail.HOP else INPUT_FIRST, me, tp.rank_in_group,
             *("nothing" if hop is None else "direct" if hop.direct else "by host"
               for hop in (self.hop_take, self.hop_send)),
         )
@@ -861,7 +890,7 @@ class LeanHandoff:
                 raise RuntimeError(f"{HOP6}: unexpected direct hand-off")
             if control is None:
                 control = self._post_control(step, timing is not None, payload)
-            # One launch on the caller's stream, after the forward that wrote
+            # Send on the caller's stream, after the forward that wrote
             # the tensors and before anything that can write them again.
             self.hop_send(HopTensors(**tensors))
             return PendingSend(control, dict(tensors), [])

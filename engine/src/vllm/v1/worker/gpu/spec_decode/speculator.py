@@ -29,7 +29,9 @@ from vllm.v1.worker.utils import AttentionGroup
 
 if TYPE_CHECKING:
     from vllm.v1.core.sched.output import GrammarOutput
+    from vllm.v1.worker.gpu.sample.sampler import Sampler
     from vllm.v1.worker.gpu.spec_decode.rejection_sampler import RejectionSampler
+    from vllm.v1.worker.gpu.states import RequestState
 
 logger = init_logger(__name__)
 
@@ -64,6 +66,22 @@ class TargetSamplingHooks:
         self, input_batch, output, num_sampled, num_rejected, hidden_states, logger
     ) -> None:
         return None
+
+    def rejected_later(self, input_batch: InputBatch) -> torch.Tensor | None:
+        """Where the count of refused guesses will stand once ``keep_books`` has run. None: the runner counts them now and keeps the round's books itself."""
+        return None
+
+    def keep_books(
+        self,
+        input_batch: InputBatch,
+        req_states: "RequestState",
+        sampler: "Sampler",
+        sampled_tokens: torch.Tensor,
+        num_sampled: torch.Tensor,
+        aux_hidden_states: list[torch.Tensor] | None,
+    ) -> bool:
+        """The requests' state behind this round (post_update), if ``rejected_later`` took it over."""
+        return False
 
 
 class BaseSpeculator(TargetSamplingHooks, ABC):

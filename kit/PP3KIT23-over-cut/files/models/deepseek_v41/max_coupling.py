@@ -23,6 +23,7 @@ a guess that is not the one drawn there is not used (counted in ``foreign``).
 from __future__ import annotations
 
 import ctypes as ct
+from collections import deque
 from collections.abc import Sequence
 
 import torch
@@ -34,6 +35,7 @@ from vllm.models.deepseek_v41.live_rows import DEAD
 
 logger = init_logger(__name__)
 LOOK_EVERY = 512  # rounds between two looks at the count of foreign guesses
+SPARE = 2  # sets of scores beside the slots' own (VLLM_V41_COPY_AHEAD)
 
 
 def _pointer(t: Tensor) -> int:
@@ -49,9 +51,24 @@ def _is(name: str, t: Tensor, shape: tuple[int, ...], dtype: torch.dtype) -> int
 
 
 class MaxCoupling:
-    """On one card of four. ``picks`` is the engine's DraftTokens: its packed table and live-rows state."""
+    """
+    On one card of four. ``picks`` is the engine's DraftTokens: its packed table and
+    live-rows state.
 
-    def __init__(self, picks, slots: int, scale: float, boxes: Sequence[int], library: ct.CDLL) -> None:
+    A slot's guesses are drawn into the set of scores ``bank[slot]``, its own unless
+    rounds were sent early (VLLM_V41_COPY_AHEAD): then the guesses made behind a round
+    must outlive the two rounds sent after it.
+    """
+
+    def __init__(
+        self,
+        picks,
+        slots: int,
+        scale: float,
+        boxes: Sequence[int],
+        library: ct.CDLL,
+        spare: int = 0,
+    ) -> None:
         if len(boxes) != emc.CARDS or len(set(boxes)) != emc.CARDS or any(not b or b % 16 for b in boxes):
             raise ValueError("V4.1 maximal coupling needs four aligned shared buffers")
         if slots < 1 or not scale > 0:
@@ -63,8 +80,12 @@ class MaxCoupling:
         self.device, self.rank = device, rank
         chunks = -(-self.count // emc.SPAN)
         new = lambda *shape, dtype=torch.int32: torch.zeros(shape, dtype=dtype, device=device)  # noqa: E731
-        self.score = new(slots, emc.GUESSES, self.pitch, dtype=torch.float32)
-        self.drawn = new(slots, emc.GUESSES, 2, dtype=torch.int64).fill_(-1)
+        self.score = new(slots + spare, emc.GUESSES, self.pitch, dtype=torch.float32)
+        self.drawn = new(slots + spare, emc.GUESSES, 2, dtype=torch.int64).fill_(-1)
+        self.bank = list(range(slots))
+        self.made: deque[tuple[int, int, int]] = deque(
+            maxlen=SPARE + 1
+        )  # early rounds: slot, start, the set of the guesses behind it
         self.slot, self._slot = new(1), 0
         self.best, self.arrived, self.flag = new(-(-self.count // emc.WIDE), 2), new(4), new(4)
         self.part, self.norm = new(emc.LAWS, chunks, 2, dtype=torch.float32), new(2, dtype=torch.float32)
@@ -78,29 +99,63 @@ class MaxCoupling:
 
     def select(self, slot: int, request: int = 0) -> None:
         """Outside the graph, before the picks: the request slot whose guesses come next. ``request``: its stream's key (block_check.py)."""
+        before = self._slot
+        if (bank := self.next_bank(slot)) != before:
+            self.slot.fill_(bank)
+
+    def next_bank(self, slot: int) -> int:
+        """The set of scores for the slot's next guesses, for a caller that writes ``self.slot`` on the card itself (draft5.py)."""
         if not 0 <= slot < self.slots:
             raise ValueError(f"V4.1 maximal coupling: slot {slot} of {self.slots}")
-        if slot != self._slot:
-            self.slot.fill_(slot)
-            self._slot = slot
+        self._slot = self.bank[slot]
+        return self._slot
+
+    def keep_guesses(self, slot: int, start: int) -> None:
+        """
+        A round is sent early at ``start``: the guesses behind the last two rounds
+        stay, its own go into another set.
+        """
+        before = start - emc.ROWS
+        if not self.made or self.made[-1][:2] != (slot, before):
+            self.made.clear()
+            self.made.append((slot, before, self.bank[slot]))
+        keep = {bank for _, _, bank in list(self.made)[-SPARE:]}
+        others = {bank for i, bank in enumerate(self.bank) if i != slot}
+        self.bank[slot] = next(
+            b for b in range(len(self.score)) if b not in keep and b not in others
+        )
+        self.made.append((slot, start, self.bank[slot]))
+
+    def go_back(self, slot: int, after: int) -> None:
+        """
+        The chat goes on behind its round at ``after``, with the guesses made there.
+        """
+        banks = {(s, start): bank for s, start, bank in self.made}
+        if (slot, after) not in banks:
+            raise RuntimeError(
+                f"V4.1 maximal coupling: the scores of slot {slot}'s guesses behind "
+                f"{after} are gone ({list(self.made)})"
+            )
+        self.bank[slot] = banks[slot, after]
+        self.made.clear()
 
     def checked_elsewhere(self, slot: int, request: int) -> None:
         """The engine's keyed choice has checked this request's guesses: here they carry its noise in every round (not so in block_check.py)."""
 
-    def draw(self, logits: Tensor, anchor: Tensor, temperature: Tensor, key: Tensor, positions: Tensor) -> Tensor:
-        """This card's [5, n] FP16 base logits to the round's five guesses, the same on every card."""
+    def draw(self, logits: Tensor, anchor: Tensor, temperature: Tensor, key: Tensor, positions: Tensor, out: Tensor | None = None) -> Tensor:
+        """This card's [5, n] FP16 base logits to the round's five guesses, the same on every card. ``out`` [5]: where they go."""
         p, n = self.picks, emc.GUESSES
         if logits.dim() != 2 or logits.shape[0] != n or logits.shape[1] < self.count or logits.dtype != torch.float16:
             raise ValueError(f"V4.1 maximal coupling: base logits {tuple(logits.shape)} {logits.dtype}")
         anchor = anchor.reshape(-1)[:1].to(torch.int64)
-        tokens = torch.empty(n, dtype=torch.int64, device=logits.device)
+        tokens = torch.empty(n, dtype=torch.int64, device=logits.device) if out is None else out
         a = emc.Draw(
             box=(ct.c_void_p * 4)(*self.boxes), rank=self.rank, start=p.start, count=self.count, stride=logits.stride(0), vocab=len(p.embed),
             dead=DEAD, scale=self.scale, pitch=self.pitch, logits=logits.data_ptr(),
             code=_pointer(p.code), row=_pointer(p.row), embed=p.embed.data_ptr(), token=_pointer(p.table),
             anchor=anchor.data_ptr(), key=_is("key", key, (1,), torch.int64), positions=_is("positions", positions, (n,), torch.int64),
             temperature=_is("temperature", temperature, (1,), torch.float32), slot=self.slot.data_ptr(), best=self.best.data_ptr(),
-            arrived=self.arrived.data_ptr(), flag=self.flag.data_ptr(), tokens=tokens.data_ptr(), score=self.score.data_ptr(),
+            arrived=self.arrived.data_ptr(), flag=self.flag.data_ptr(), tokens=_is("the guesses", tokens, (n,), torch.int64), score=self.score.data_ptr(),
             drawn=_pointer(self.drawn),
         )  # fmt: skip
         if p.trust is not None:
@@ -118,7 +173,8 @@ class MaxCoupling:
         kept = torch.empty(1, dtype=torch.int32, device=logits.device)
         a = emc.Check(
             box=(ct.c_void_p * 4)(*self.boxes), rank=self.rank, start=self.picks.start, count=self.count, stride=logits.stride(0), rows=rows, width=width,
-            dead=DEAD, slot=slot, scale=self.scale, pitch=self.pitch, logits=logits.data_ptr(),
+            dead=DEAD, slot=self.bank[slot], scale=self.scale, pitch=self.pitch,
+            logits=logits.data_ptr(),
             temperature=_is("temperature", temperature, (1,), torch.float32), key=_is("key", key, (1,), torch.int64),
             positions=_is("positions", positions, (rows,), torch.int64), drafts=_is("drafts", drafts, (rows,), torch.int32),
             score=self.score.data_ptr(), drawn=self.drawn.data_ptr(), part=self.part.data_ptr(), arrived=self.arrived[2:].data_ptr(),
@@ -146,12 +202,14 @@ class MaxCoupling:
 
 def build(picks, slots: int, scale: float) -> MaxCoupling:
     """Once per last-stage worker, after the picks (their build checked group, cards and direct access)."""
+    from vllm import envs
     from vllm.distributed import get_tp_group
     from vllm.distributed.device_communicators.custom_all_reduce import CustomAllreduce
 
     group = get_tp_group()
     boxes = CustomAllreduce.create_shared_buffer(emc.MAIL_BYTES, group=group.cpu_group)
-    coupling = MaxCoupling(picks, slots, scale, boxes, emc.library())
+    spare = SPARE if envs.VLLM_V41_COPY_AHEAD != "0" else 0
+    coupling = MaxCoupling(picks, slots, scale, boxes, emc.library(), spare)
     group.barrier()  # nobody may write into a box before its owner has emptied it
     logger.info(
         "VLLM_V41_MAX_COUPLING=1 active: sampled guesses kept with chance sum min(p, q), %d slots, draft temperature x %.3g, rank %d",

@@ -93,6 +93,7 @@ def test_norm_rows_equal_the_gathered_path(monkeypatch):
             kv_norm=lambda v: v - v.mean(-1, keepdim=True), ratio=2, shared=shared,
         )
         a._turned = lambda *args: model.V41Attention._turned(a, *args)
+        a._window_share = lambda *args: model.V41Attention._window_share(a, *args)
         return a
 
     monkeypatch.setattr(model.dense_tm, "fused", lambda *_: None)

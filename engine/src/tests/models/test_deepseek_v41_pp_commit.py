@@ -323,7 +323,8 @@ def _model_methods(drop_guard=False):
         kept = [s for s in commit.body if "take_sampled" not in ast.unparse(s)]
         assert len(kept) == len(commit.body) - 1
         commit.body = kept
-    namespace = {"torch": torch}
+    # The switches these methods read, as they are when the server has none of them.
+    namespace = {"torch": torch, "_READ_HALF": False}
     module = ast.Module(body=nodes, type_ignores=[])
     exec(compile(module, str(MODEL), "exec"), namespace)
     return {n.name: namespace[n.name] for n in nodes}

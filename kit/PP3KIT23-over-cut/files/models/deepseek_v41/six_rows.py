@@ -20,6 +20,8 @@ the packed keys are read where they lie. Same bits. It takes the layers with a w
 512 chosen keys; the others keep their launches. VLLM_V41_SLIM_ATTEND6=1 takes the same launch
 from v41slima.so, in half the program code.
 
+VLLM_V41_NEAR6=1: window attention in X layers 0 and 1, including the cache write.
+
 VLLM_V41_TURN_ATTEND6=1: attend6 from what wq_b and wkv wrote (v41turn6.so): it turns the queries and
 makes the rows' own window keys, for which attn_prep had a launch before it.
 VLLM_V41_QUICK6=1: that launch from v41quick6.so, which has the same sums in half the time (csrc/v41quick6/quick6.cu).
@@ -78,6 +80,7 @@ if TYPE_CHECKING:
     from vllm.model_executor.kernels.v41route4_bind import Routes
     from vllm.model_executor.kernels.v41turn6_bind import Work as TurnWork
     from vllm.model_executor.layers.fused_moe.experts.nvfp4_8r_native import NativeV41Moe
+    from vllm.models.deepseek_v41.cache import V41CacheMetadata
     from vllm.models.deepseek_v41.dense_tm import SmallM
     from vllm.models.deepseek_v41.kv_store import V41PackedKV
     from vllm.models.deepseek_v41.model import V41Attention, V41Indexer, V41MoE, V41SharedMLP
@@ -90,6 +93,11 @@ _NEEDS = ("VLLM_V41_PUSH_HC6", "VLLM_V41_HC6_PARTS", "VLLM_V41_HC6_FINISH")
 _ROUTE_NEEDS = ("VLLM_V41_SETTLE6", "VLLM_V41_GATE6", "VLLM_V41_ROUTE6", "VLLM_V41_GROUP6")
 _CHOOSE_NEEDS = ("VLLM_V41_GATE6", "VLLM_V41_ROUTE6")
 _PLAN_NEEDS = ("VLLM_V41_CHOOSE6", "VLLM_V41_GROUP6")
+_NEAR_NEEDS = (
+    "VLLM_V41_ATTN_PREP_DECODE",
+    "VLLM_V41_ATTN_POST_DECODE",
+    "VLLM_V41_STEP_ROPE",
+)
 _LATE_NEEDS = ("VLLM_V41_SLIM_SETTLE6", "VLLM_V41_CHOOSE6", "VLLM_V41_TURN_ATTEND6")
 # Marks on some of a layer's large reads and not on others make it longer.
 _EVICT_NEEDS = ("VLLM_V41_DOWN_Q5", "VLLM_V41_SLIM_EXPERTS6", "VLLM_V41_ACT6", "VLLM_V41_LATE6")
@@ -129,6 +137,7 @@ def prepare(device: torch.device, attentions: Iterable[V41Attention] = (), share
         ("VLLM_V41_ATTEND6", envs.VLLM_V41_ATTEND6, _ATTEND_NEEDS),
         ("VLLM_V41_SLIM_ATTEND6", envs.VLLM_V41_SLIM_ATTEND6, ("VLLM_V41_ATTEND6",)),
         ("VLLM_V41_TURN_ATTEND6", envs.VLLM_V41_TURN_ATTEND6, ("VLLM_V41_ATTEND6", "VLLM_V41_ATTN_PREP_DECODE")),
+        ("VLLM_V41_NEAR6", envs.VLLM_V41_NEAR6, _NEAR_NEEDS),
         ("VLLM_V41_QUICK6", envs.VLLM_V41_QUICK6, ("VLLM_V41_TURN_ATTEND6",)),
         ("VLLM_V41_SLIM_SETTLE6", envs.VLLM_V41_SLIM_SETTLE6, ("VLLM_V41_SETTLE6",)),
         ("VLLM_V41_SPLIT_QKV6", envs.VLLM_V41_SPLIT_QKV6, ("VLLM_V41_QKV6",)),
@@ -153,6 +162,15 @@ def prepare(device: torch.device, attentions: Iterable[V41Attention] = (), share
         raise ValueError("V4.1's six-row launches need SM70")
     from .draft_chain import ops
 
+    if envs.VLLM_V41_NEAR6:
+        from vllm.model_executor.kernels import v41near6_bind
+        from vllm.models.deepseek_v41 import attention_ops
+
+        if not attention_ops._ATTN_FUSED:
+            raise ValueError("VLLM_V41_NEAR6 requires VLLM_V41_ATTN_FUSED=1")
+        attentions = tuple(attentions)
+        if any(a.layer in (0, 1) for a in attentions):
+            v41near6_bind.library()
     ops()  # loads the library; a missing or altered one fails the boot
     if envs.VLLM_V41_SETTLE6:
         _work = (
@@ -512,3 +530,44 @@ def turn_and_attend(attention: V41Attention, high: Tensor, low: Tensor, position
         high, low, attention.kv_norm.weight, positions, valid, angles[:ROWS], keys, attention.attn_sink, _turning, _attention_library(), late=_take(),
     )  # fmt: skip
     return out, _turning.made[:ROWS]
+
+
+def near(attention: V41Attention, tokens: int) -> bool:
+    """Only X's two window layers in a captured writing round."""
+    return (
+        envs.VLLM_V41_NEAR6
+        and tokens == ROWS
+        and not attention.ratio
+        and attention.layer in (0, 1)
+        and torch.cuda.is_current_stream_capturing()
+    )
+
+
+def attend_near(
+    attention: V41Attention,
+    high: Tensor,
+    low: Tensor,
+    positions: Tensor,
+    valid: Tensor,
+    metadata: V41CacheMetadata,
+) -> Tensor:
+    """Write the window and produce the rounded input of the output projection."""
+    from vllm.model_executor.kernels.v41near6_bind import EPS, Pages, near6
+
+    angles = attention.shared.step_angles(False)
+    if angles is None or attention.kv_norm.eps != EPS:
+        raise RuntimeError("VLLM_V41_NEAR6 needs step angles and norm epsilon 1e-20")
+    before: Tensor | Pages
+    if attention.ring_window:
+        before = attention.window_ring
+    else:
+        before = Pages(attention.window_cache.kv_cache, metadata.block_table)
+        if before.cache.shape[1] != metadata.block_size:
+            raise RuntimeError(
+                f"VLLM_V41_NEAR6: pages of {before.cache.shape[1]} rows "
+                f"for blocks of {metadata.block_size} positions"
+            )
+    return near6(
+        high, low, attention.kv_norm.weight, positions, valid,
+        angles[:ROWS], before, attention.attn_sink,
+    )

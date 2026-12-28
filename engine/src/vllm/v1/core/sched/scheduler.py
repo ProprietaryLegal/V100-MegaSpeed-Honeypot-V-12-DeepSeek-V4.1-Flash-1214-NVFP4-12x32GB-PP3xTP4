@@ -29,6 +29,7 @@ from vllm.logger import init_logger
 from vllm.model_executor.layers.fused_moe.routed_experts_capturer import (
     RoutedExpertsManager,
 )
+from vllm.models.deepseek_v41 import read_half
 from vllm.multimodal import MULTIMODAL_REGISTRY, MultiModalRegistry
 from vllm.multimodal.encoder_budget import MultiModalBudget
 from vllm.platforms import current_platform
@@ -39,6 +40,7 @@ from vllm.v1.core.encoder_cache_manager import (
 )
 from vllm.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from vllm.v1.core.kv_cache_metrics import KVCacheMetricsCollector
+from vllm.v1.core.sched import v41_copy_ahead as copy_ahead
 from vllm.v1.core.sched import v41_read_slices as read_slices
 from vllm.v1.core.sched.interface import PauseState, SchedulerInterface
 from vllm.v1.core.sched.mixed_prefill import MixedPrefillBudget
@@ -353,12 +355,16 @@ class Scheduler(SchedulerInterface):
         self._v41_clock = time.monotonic
         # VLLM_V41_COMPANY_FILE: what it said last (None: never read).
         self.v41_company: read_slices.Company | None = None
+        # VLLM_V41_COPY_AHEAD (None: off), and the early round this step is for.
+        self._v41_copy: copy_ahead.CopyAhead | None = None
+        self._v41_early: copy_ahead.Behind | None = None
         if multi_seq_requested():
             self._v41_init_multi_seq(vllm_config)
         elif envs.VLLM_V41_READ_SLICES != "0":
             raise ValueError(f"{read_slices.KNOB} needs VLLM_V41_MULTI_SEQ=1")
         if envs.VLLM_V41_TWICE and self.v41_twice is None:
             raise ValueError(f"{TWICE_KNOB} needs VLLM_V41_MULTI_SEQ=1 to be active")
+        self._v41_copy = self._v41_make_copy_ahead()
         self.current_step = 0
         self.scheduler_reserve_full_isl = (
             self.scheduler_config.scheduler_reserve_full_isl
@@ -645,6 +651,8 @@ class Scheduler(SchedulerInterface):
 
     def schedule(self) -> SchedulerOutput:
         self.current_step += 1
+        if self._v41_copy is not None:
+            self._v41_plan_early(self._v41_copy)
         # NOTE(woosuk) on the scheduling algorithm:
         # There's no "decoding phase" nor "prefill phase" in the scheduler.
         # Each request just has the num_computed_tokens and
@@ -1523,6 +1531,8 @@ class Scheduler(SchedulerInterface):
             scheduler_output.v41_twice = self.v41_twice.step(
                 self.requests, num_scheduled_tokens
             )
+        if self._v41_copy is not None:
+            self._v41_note_round(self._v41_copy, scheduler_output)
 
         # NOTE(Kuntai): this function is designed for multiple purposes:
         # 1. Plan the KV cache store
@@ -1574,7 +1584,18 @@ class Scheduler(SchedulerInterface):
             ),
             len(self.running) + len(self.waiting) + len(self.skipped_waiting),
             self._v41_clock(),
+            slices.half and self._v41_has_room(),
         )
+
+    def _v41_has_room(self) -> bool:
+        """VLLM_V41_READ_HALF: a chunk's last blocks are free once the next but
+        one is scheduled, and the first board still saves them after that. They
+        lie at the end of the queue: nobody gets them while two chunks fit
+        before them."""
+        kv = self.kv_cache_manager
+        sizes = [g.kv_cache_spec.block_size for g in kv.kv_cache_config.kv_cache_groups]
+        chunk = sum(-(-read_half.CHUNK // size) + 1 for size in sizes)
+        return kv.block_pool.get_num_free_blocks() >= 2 * chunk
 
     def _v41_seal(self, scheduler_output: SchedulerOutput) -> None:
         multi = self.v41_multi_seq
@@ -1600,6 +1621,200 @@ class Scheduler(SchedulerInterface):
                 for size, group in zip(sizes, kv.get_block_ids(step.enter.chat), strict=True)
                 for block in group[first // size : last // size + 1]
             )
+
+    # -- VLLM_V41_COPY_AHEAD (v41_copy_ahead.py) ----------------------------
+    def _v41_make_copy_ahead(self) -> copy_ahead.CopyAhead | None:
+        match = copy_ahead.match_length(envs.VLLM_V41_COPY_AHEAD)
+        if match == 0:
+            return None
+        from vllm.models.deepseek_v41 import multi_rows
+        from vllm.v1.spec_decode import coupled_draw
+
+        problems = copy_ahead.start_problems(
+            boards=self.pp_size,
+            guesses=self.num_spec_tokens,
+            read_slices=self._v41_slices is not None,
+            accept_shard=envs.VLLM_V41_ACCEPT_SHARD and coupled_draw.ENABLED,
+            token_i32=envs.VLLM_V41_TOKEN_I32,
+            hot_decode=envs.VLLM_V41_ATTN_HOT_DECODE,
+            lookup=os.environ.get("VLLM_V41_LOOKUP", "0") != "0",
+            multi_rows=multi_rows.ENABLED,
+            draft_cut=self.dspark_cut_stats is not None,
+            async_scheduling=bool(self.scheduler_config.async_scheduling),
+        )
+        if problems:
+            raise ValueError(
+                f"{copy_ahead.KNOB}={match} cannot start: {'; '.join(problems)}"
+            )
+        logger.info(
+            "%s=%d active (scheduler): while one chat writes alone, a round whose "
+            "guesses go on a copy of "
+            "%d confirmed tokens or more is followed at once by the next one, up "
+            "to %d under way.",
+            copy_ahead.KNOB,
+            match,
+            match,
+            copy_ahead.BOARDS,
+        )
+        return copy_ahead.CopyAhead(match)
+
+    def _v41_writes_alone(self) -> Request | None:
+        """The one chat that is open, if it writes and nothing else is under way."""
+        multi, slices = self.v41_multi_seq, self._v41_slices
+        assert multi is not None and slices is not None
+        if (
+            len(self.running) != 1
+            or self.waiting
+            or self.skipped_waiting
+            or self._pause_state != PauseState.UNPAUSED
+            or not slices.enabled
+            or slices.draining
+            or not slices.lanes.empty()
+        ):
+            return None
+        request = self.running[0]
+        return (
+            request
+            if request.num_output_tokens > 0 and multi.is_decoding(request)
+            else None
+        )
+
+    def _v41_plan_early(self, ahead: copy_ahead.CopyAhead) -> None:
+        """
+        Before a step is scheduled: where the running round copies from its chat, the
+        chat's counters are set so that this step carries the round behind it.
+        """
+        self._v41_early = None
+        request = self._v41_writes_alone()
+        if request is None or not ahead.in_flight(request.request_id):
+            return
+        params, row = request.sampling_params, request.token_row
+        assert params is not None and row is not None
+        early = ahead.early(
+            request.request_id,
+            row.view(),
+            min(request.num_prompt_tokens + request.max_tokens, self.max_model_len),
+            params.all_stop_token_ids,
+        )
+        if (
+            early is None
+            or self.kv_cache_manager.block_pool.get_num_free_blocks()
+            < copy_ahead.FREE_BLOCKS
+        ):
+            return
+        # Six more tokens are counted on: the guesses of the round before and its own.
+        request.num_output_placeholders += copy_ahead.ROWS
+        request.spec_token_ids = list(early.tokens[1:])
+        request.next_decode_eligible_step = self.current_step
+        self._v41_early = early
+
+    def _v41_note_round(
+        self, ahead: copy_ahead.CopyAhead, scheduler_output: SchedulerOutput
+    ) -> None:
+        """
+        After a step was scheduled (computed counts not advanced yet): what the
+        workers are told about its round.
+        """
+        early, self._v41_early = self._v41_early, None
+        scheduled = scheduler_output.num_scheduled_tokens
+        if early is not None:
+            if (
+                scheduled != {early.chat: copy_ahead.ROWS}
+                or self.requests[early.chat].num_computed_tokens != early.start
+            ):
+                raise copy_ahead.Fault(
+                    f"{copy_ahead.KNOB}: the round at {early.start} was planned, "
+                    f"the step carries {scheduled}"
+                )
+            ahead.sent_early(scheduler_output, early)
+            logger.info_once("%s ran: sent a round early", copy_ahead.KNOB)
+            scheduler_output.v41_round = early
+            # Any round in flight may be the one whose answer we resume from.
+            scheduler_output.v41_want_drafts = True
+            return
+        if len(scheduled) != 1:
+            return
+        ((chat, rows),) = scheduled.items()
+        repeat = ahead.must_repeat(chat)
+        request = self.requests[chat]
+        guesses = scheduler_output.scheduled_spec_decode_tokens.get(chat, ())
+        if (
+            not repeat
+            and (
+                rows != copy_ahead.ROWS
+                or len(guesses) != copy_ahead.ROWS - 1
+                or self._v41_writes_alone() is not request
+                or not copy_ahead.is_plain(request.sampling_params)
+                # Thinking can require two passes through the same round.
+                or request.v41_think is not None
+            )
+        ):
+            return
+        start, row = request.num_computed_tokens, request.token_row
+        assert row is not None
+        if (
+            rows != copy_ahead.ROWS
+            or len(guesses) != copy_ahead.ROWS - 1
+            or len(row) != start + 1
+        ):
+            raise copy_ahead.Fault(
+                f"{copy_ahead.KNOB}: the round to repeat has {rows} rows and "
+                f"{len(guesses)} guesses at {start} of {len(row)}"
+            )
+        text = row.view()
+        if not repeat and not copy_ahead.wants_drafts(text):
+            return
+        scheduler_output.v41_want_drafts = True
+        a, b, c, d, e = guesses
+        tokens = (int(text[start]), a, b, c, d, e)
+        if repeat:
+            scheduler_output.v41_round = ahead.sent_again(
+                scheduler_output, chat, start, tokens
+            )
+        else:
+            ahead.sent_plain(scheduler_output, chat, start, tokens)
+
+    def _v41_early_answer(
+        self,
+        request: Request,
+        scheduler_output: SchedulerOutput,
+        written: list[int],
+        output: ModelRunnerOutput,
+    ) -> bool:
+        """
+        An answer of the chat, before it is applied. True: its round was thrown away,
+        there is nothing to apply.
+        """
+        ahead = self._v41_copy
+        assert ahead is not None
+        if scheduler_output.v41_want_drafts:
+            drafts = output.v41_multi_seq_drafts
+            if (
+                drafts is None
+                or drafts.req_ids != [request.request_id]
+                or len(drafts.draft_token_ids) != 1
+                or len(drafts.draft_token_ids[0]) != copy_ahead.ROWS - 1
+                or -1 in drafts.draft_token_ids[0]
+            ):
+                raise copy_ahead.Fault(
+                    f"{copy_ahead.KNOB}: {request.request_id} did not receive "
+                    f"the requested guesses, got {drafts}"
+                )
+        answer = ahead.answered(scheduler_output, written)
+        if isinstance(answer, copy_ahead.Plain):
+            return False
+        if isinstance(answer, copy_ahead.Broken):
+            # Discard later rounds and resume with this answer's guesses.
+            request.num_output_placeholders = 0
+            request.num_computed_tokens -= answer.void * copy_ahead.ROWS
+            request.next_decode_eligible_step = self.current_step + 1
+            return False
+        # Guesses are in flight or will arrive in a later answer.
+        output.v41_multi_seq_drafts = DraftTokenIds([], [])
+        if isinstance(answer, copy_ahead.Void):
+            return True
+        request.num_output_placeholders -= copy_ahead.ROWS
+        return False
 
     def _v41_unwritten(self, blocks: KVCacheBlocks) -> bool:
         """One of these blocks (another chat's, found by its text) is filled by
@@ -1650,6 +1865,16 @@ class Scheduler(SchedulerInterface):
         assert request.status == RequestStatus.RUNNING, (
             "Only running requests can be preempted"
         )
+        if self._v41_copy is not None:
+            if (
+                self._v41_copy.in_flight(request.request_id)
+                and request.num_output_placeholders
+            ):
+                raise copy_ahead.Fault(
+                    f"{copy_ahead.KNOB}: {request.request_id} is set back with "
+                    "early rounds in flight"
+                )
+            self._v41_copy.forget(request.request_id)
         self.kv_cache_manager.free(request)
         self.encoder_cache_manager.free(request)
         request.status = RequestStatus.PREEMPTED
@@ -1842,9 +2067,15 @@ class Scheduler(SchedulerInterface):
 
     def _v41_make_slices(self, vllm_config: VllmConfig) -> read_slices.ReadSlices | None:
         ms = read_slices.part_ms(envs.VLLM_V41_READ_SLICES)
+        boards = self.parallel_config.pipeline_parallel_size
+        budget = self.max_num_scheduled_tokens
+        if read_half.ON and (ms, boards, budget) != (30, len(read_half.STAGES), read_half.CHUNK):
+            raise ValueError(
+                f"{read_half.KNOB}=1 needs {read_slices.KNOB}=30, {len(read_half.STAGES)} pipeline stages and prompt "
+                f"chunks of {read_half.CHUNK} rows, not {ms}, {boards} and {budget}"
+            )
         if ms == 0:
             return None
-        boards = self.parallel_config.pipeline_parallel_size
         problems = read_slices.start_problems(
             boards,
             envs.VLLM_PP_LAYER_PARTITION,
@@ -1865,7 +2096,12 @@ class Scheduler(SchedulerInterface):
             "company.",
             read_slices.KNOB, ms, ms, boards, layout.lag[ms], envs.VLLM_V41_READ_SLICES_CALM,
         )
-        return read_slices.ReadSlices(layout, ms, envs.VLLM_V41_READ_SLICES_CALM)
+        if read_half.ON:
+            logger.info(
+                "%s=1 active (scheduler): while one chat reads alone the first board holds %d of its chunks, a third "
+                "of its layers apart, and the last board makes their attention.", read_half.KNOB, read_half.THIRDS,
+            )
+        return read_slices.ReadSlices(layout, ms, envs.VLLM_V41_READ_SLICES_CALM, read_half.ON)
 
     def _v41_begin_step(self, token_budget: int) -> int:
         """Choose the step's request; returns the step's token budget."""
@@ -2313,6 +2549,10 @@ class Scheduler(SchedulerInterface):
             generated_token_ids = (
                 sampled_token_ids[req_index] if sampled_token_ids else []
             )
+            if self._v41_copy is not None and self._v41_early_answer(
+                request, scheduler_output, generated_token_ids, model_runner_output
+            ):
+                continue
 
             scheduled_spec_token_ids = (
                 scheduler_output.scheduled_spec_decode_tokens.get(req_id)
@@ -2918,6 +3158,8 @@ class Scheduler(SchedulerInterface):
         request_id = request.request_id
         if self.dspark_cut_stats is not None:
             self.dspark_cut_stats.forget(request_id)
+        if self._v41_copy is not None:
+            self._v41_copy.forget(request_id)
         if self.finished_req_ids_dict is not None:
             self.finished_req_ids_dict[request.client_index].add(request_id)
         if self._v41_slices is not None and self._v41_slices.lanes.holds(request_id):

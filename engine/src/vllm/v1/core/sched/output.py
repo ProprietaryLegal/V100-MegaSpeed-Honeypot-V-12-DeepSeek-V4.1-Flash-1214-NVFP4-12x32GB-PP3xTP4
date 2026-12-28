@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
 
+from vllm.v1.core.sched.v41_copy_ahead import Explicit
 from vllm.v1.core.sched.v41_read_slices import ReadStep
 
 if TYPE_CHECKING:
@@ -293,6 +294,12 @@ class SchedulerOutput:
     # VLLM_V41_TWICE: the requests whose round in this step is run twice
     # (v41_twice.py). None without an add-on.
     v41_twice: frozenset[str] | None = None
+    # VLLM_V41_COPY_AHEAD: the round's inputs, where the scheduler gives them itself
+    # (v41_copy_ahead.py). None with the switch off and for every plain round.
+    v41_round: Explicit | None = None
+    # Return this step's guesses with its answer, including any DEAD suffix.
+    # Set before dispatch. Company can change while the answer is in flight.
+    v41_want_drafts: bool = False
 
     @classmethod
     def make_empty(cls) -> "SchedulerOutput":

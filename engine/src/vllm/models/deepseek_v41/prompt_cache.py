@@ -19,7 +19,7 @@ import torch
 
 from vllm import envs
 
-from . import unpack16
+from . import cut_dense, unpack16
 
 if TYPE_CHECKING:
     from .kv_store import V41PackedKV
@@ -302,7 +302,30 @@ def _unpack_joined(parts: list[_Planes], joined: torch.Tensor) -> None:
         joined[:, i * n : (i + 1) * n].copy_(half)
 
 
+class _Kept(_Loan):
+    """VLLM_V41_READ_HALF: wq_b and wo_b of another board's layers, in memory of this worker's own that no chat ever
+    needs back. Restored at their first use, like a loan's."""
+
+    def __init__(self, codes: list[torch.Tensor]) -> None:
+        self.keys = frozenset(c.data_ptr() for c in codes)
+        self.kinds = frozenset((Half.PAIRS,))
+        size = int(len(codes) * _KIND_MIB[Half.PAIRS] / 2) * _MIB
+        self.arena = torch.empty(size, dtype=torch.uint8, device=codes[0].device)
+        self.offset = 0
+        self.entries: dict[int, _Entry] = {}
+        self.hits = 0
+
+
 _loan: _Loan | None = None
+_kept: _Kept | None = None
+
+
+def keep(codes: list[torch.Tensor]) -> None:
+    """The matrices with these codes, each a wq_b or a wo_b, have an FP16 form of their own from now on."""
+    global _kept
+    if MODE is not Mode.ALL or _kept is not None:
+        raise RuntimeError("Kept matrices need VLLM_V41_PROMPT_CACHE=3, and are named once")
+    _kept = _Kept(codes)
 
 
 def resident() -> int:
@@ -419,13 +442,15 @@ def pair(
 ) -> bool:
     """Write rows x matrix to ``output`` from the borrowed FP16 matrix; False
     where the packed multiply runs."""
-    if _loan is None:
+    loan = _loan if _kept is None or codes.data_ptr() not in _kept.keys else _kept
+    if loan is None:
         return False
     exact = _EXACT.get((k, n, fmt))
     if exact is None or torch.cuda.is_current_stream_capturing():
         return False
     if MODE is Mode.ALL:
-        use = exact.kind in _loan.kinds and exact.count(rows.shape[0]) is not None
+        cut = cut_dense.program(rows.shape[0], k, n) is not None
+        use = exact.kind in loan.kinds and (cut or exact.count(rows.shape[0]) is not None)
     else:
         use = (
             MODE is Mode.PAIRS
@@ -434,8 +459,9 @@ def pair(
         )
     if not use:
         return False
-    (half,) = _loan.get(codes, high, scales, fmt, k, n, weight, stats, half=True)
-    exact.multiply(rows, half, output)
+    (half,) = loan.get(codes, high, scales, fmt, k, n, weight, stats, half=True)
+    if not cut_dense.multiply(rows, half, output):
+        exact.multiply(rows, half, output)
     return True
 
 
@@ -469,12 +495,13 @@ def shared_pair(
         weight = scratch(rows.device, _SHARED_K, 2 * _SHARED_N)
         _unpack_joined(_shared_parts(gate, up), weight)
     both = rows.new_empty((have, 2 * _SHARED_N))
-    if fixed and _JOINED.count(have) != have:
+    cut = cut_dense.multiply(rows.contiguous(), weight, both)
+    if not cut and fixed and _JOINED.count(have) != have:
         from . import fixed_blas
 
         program = _JOINED_SHORT if have < _JOINED_LONG_ROWS else _JOINED_LONG
         fixed_blas.multiply(rows.contiguous(), weight, both, program)
-    else:
+    elif not cut:
         _JOINED.multiply(rows, weight, both)
     return both[:, :_SHARED_N].contiguous(), both[:, _SHARED_N:].contiguous()
 
@@ -526,11 +553,13 @@ def qkv(
             raise RuntimeError(f"V4.1 wq_a or wkv {shape} is not 8 bits of 5120 x {n}")
         planes.append((p.codes, p.segment_high, p.stats))
     least = fixed_blas.OWN_CHOICE_ROWS[(_QKV_K, sum(_QKV_NS))][0]
-    if have < least:
+    cut = cut_dense.program(have, _QKV_K, sum(_QKV_NS)) is not None
+    if have < least and not cut:
         x = torch.cat([x] * -(-least // have))[:least]
     weight = scratch(x.device, _QKV_K, sum(_QKV_NS))
     unpack16.unpack(weight, planes, 4)
     both = x.new_empty((x.shape[0], sum(_QKV_NS)))
-    fixed_blas.multiply(x.contiguous(), weight, both, fixed_blas.OWN_CHOICE)
+    if not cut_dense.multiply(x.contiguous(), weight, both):
+        fixed_blas.multiply(x.contiguous(), weight, both, fixed_blas.OWN_CHOICE)
     mine = both[:have]
     return mine[:, : _QKV_NS[0]].contiguous(), mine[:, _QKV_NS[0] :].contiguous()

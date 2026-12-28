@@ -91,6 +91,7 @@ logger = init_logger(__name__)
 
 if TYPE_CHECKING:
     from vllm.model_executor.model_loader.tensorizer import TensorizerConfig
+    from vllm.models.deepseek_v41.slots import V41Slots
     from vllm.v1.worker.gpu.v41_read_lane import ReadLane
     from vllm.v1.worker.gpu_model_runner import GPUModelRunner
 
@@ -151,6 +152,28 @@ def pp_recv_buffer_wait() -> bool:
 
 
 _PP_RECV_BUFFER_WAIT = pp_recv_buffer_wait()
+
+
+def _start_ring_copies(
+    slots: "V41Slots | None", handoff: "LeanHandoff | ReadLane", *, last: bool
+) -> None:
+    from vllm.models.deepseek_v41.slots import RINGS_BESIDE
+    from vllm.v1.core.sched.v41_multi_seq import snapshot_hit_requested
+    from vllm.v1.worker.gpu.v41_read_lane import ReadLane
+
+    if slots is None or not snapshot_hit_requested():
+        raise ValueError(f"{RINGS_BESIDE} needs slots and VLLM_V41_SNAPSHOT_HIT=1")
+    if envs.VLLM_V41_ANSWER_FIRST:
+        raise ValueError(f"{RINGS_BESIDE} requires VLLM_V41_ANSWER_FIRST=0")
+    if last:
+        slots.copy_beside(torch.cuda.Stream())
+        return
+    # With sliced reads all seats share one chunk sender. The round rail
+    # belongs to the small steps and never carries a chunk.
+    chunks = handoff.seat.handoff if isinstance(handoff, ReadLane) else handoff
+    if chunks.bulk_send is None:
+        raise ValueError(f"{RINGS_BESIDE} needs a bulk sender on a non-last stage")
+    slots.copy_beside(chunks.bulk_send.lane.stream)
 
 
 class Worker(WorkerBase):
@@ -595,6 +618,8 @@ class Worker(WorkerBase):
 
         if self._v41_lean_enabled:
             self._init_v41_lean_handoff()
+        elif envs.VLLM_V41_RINGS_BESIDE:
+            raise ValueError(f"VLLM_V41_RINGS_BESIDE needs {V41_LEAN_HANDOFF_SWITCH}=1")
         elif envs.VLLM_V41_TWICE:
             raise ValueError(f"VLLM_V41_TWICE needs {V41_LEAN_HANDOFF_SWITCH}=1")
 
@@ -623,6 +648,11 @@ class Worker(WorkerBase):
                 f"VLLM_V41_PP_EARLY={envs.VLLM_V41_PP_EARLY} needs VLLM_V41_READ_SLICES, whose hand-off "
                 "of a chunk it opens early, and VLLM_V41_EDGE_ROWS=1"
             )
+        entry = None
+        if self._v41_handoff_options.input_first:
+            from vllm.v1.worker.gpu.v41_enter import stage_entry
+
+            entry = stage_entry(model.model, self.model_runner.intermediate_tensors)
         handoff: LeanHandoff | ReadLane = LeanHandoff(
             pp,
             tp,
@@ -631,12 +661,27 @@ class Worker(WorkerBase):
             model.config.hidden_size,
             self.scheduler_config.max_num_batched_tokens,
             options=dataclasses.replace(self._v41_handoff_options, chunks_apart=slices),
+            entry=entry,
         )
+        if entry is not None:
+            from vllm.v1.worker.gpu.v41_enter import EnterTake
+
+            assert isinstance(handoff.hop_take, EnterTake)
+            model.model.enters = self.model_runner.v41_enters = handoff.hop_take
         if slices:
             from vllm.v1.worker.gpu.v41_read_lane import ReadLane
 
+            half = None
+            if envs.VLLM_V41_READ_HALF:
+                from vllm.v1.worker.gpu.v41_read_half import open_read_half
+
+                half = open_read_half(model.model, handoff)
             handoff = ReadLane(
-                handoff, self.model_runner, self.scheduler_config.max_num_batched_tokens
+                handoff, self.model_runner, self.scheduler_config.max_num_batched_tokens, half
+            )
+        if envs.VLLM_V41_RINGS_BESIDE:
+            _start_ring_copies(
+                model.model.v41_slots, handoff, last=model.model.stage.is_last
             )
         if envs.VLLM_V41_TWICE:
             from vllm.models.deepseek_v41 import multi_rows

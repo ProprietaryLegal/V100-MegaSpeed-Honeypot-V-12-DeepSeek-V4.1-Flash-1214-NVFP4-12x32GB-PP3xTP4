@@ -226,19 +226,80 @@ class HopTensors:
         )
 
 
+def _peer_card(offer: object, input_first: bool) -> str:
+    if not input_first and isinstance(offer, str):
+        return offer
+    if (
+        input_first
+        and isinstance(offer, tuple)
+        and len(offer) == 2
+        and offer[0] == "PP_INPUT_FIRST"
+        and isinstance(offer[1], str)
+    ):
+        return offer[1]
+    raise RuntimeError(f"PP_HOP6 rail format mismatch (input_first={input_first})")
+
+
+def _direct(pp: dist.ProcessGroup, partner: int, input_first: bool) -> bool:
+    mine = _card()
+    # Agree before either side can touch a slot of the wrong size.
+    offer = pair(pp, ("PP_INPUT_FIRST", mine) if input_first else mine, partner)
+    return one_switch(mine, _peer_card(offer, input_first))
+
+
+def open_send_rail(
+    pp: dist.ProcessGroup, partner: int, *, input_first: bool = False
+) -> tuple[bool, HostBlock, int]:
+    from vllm.distributed.device_communicators.custom_all_reduce import ops
+
+    direct = _direct(pp, partner, input_first)
+    offer = pair(pp, None, partner)
+    if not isinstance(offer, tuple) or len(offer) != 2:
+        raise RuntimeError("PP_HOP6 missing the receiving rail's memory")
+    source, handle = offer
+    block = HostBlock.open(source)
+    return direct, block, ops.open_mem_handle(handle) if direct else block.ptr + _PAGE
+
+
+def open_take_rail(
+    rank: int,
+    pp: dist.ProcessGroup,
+    tp: dist.ProcessGroup,
+    partner: int,
+    landing_bytes: int,
+    relay_bytes: int,
+    *,
+    input_first: bool = False,
+) -> tuple[bool, HostBlock, int, list[int]]:
+    """One owner of the landing and peer buffers for either six-row format."""
+    from vllm.distributed.device_communicators.custom_all_reduce import (
+        CustomAllreduce,
+        ops,
+    )
+
+    direct = _direct(pp, partner, input_first)
+    block = HostBlock.make(_PAGE + (0 if direct else SLOTS * landing_bytes))
+    runtime, handle = CudaRTLibrary(), None
+    landing = block.ptr + _PAGE
+    if direct:
+        size = SLOTS * landing_bytes
+        landing, handle = ops.allocate_shared_buffer_and_handle(size)
+        runtime.cudaMemset(ct.c_void_p(landing), 0, size)
+    relays = CustomAllreduce.create_shared_buffer(SLOTS * relay_bytes, group=tp)
+    runtime.cudaMemset(ct.c_void_p(relays[rank]), 0, SLOTS * relay_bytes)
+    torch.cuda.synchronize()
+    dist.barrier(group=tp)
+    pair(pp, (block.source, handle), partner)
+    return direct, block, landing, relays
+
+
 class HopSend:
     """The sending card of one rail. Made at the same time as its partner's ``HopTake``."""
 
     def __init__(self, rank: int, pp: dist.ProcessGroup, partner: int, engram: bool = False) -> None:
-        from vllm.distributed.device_communicators.custom_all_reduce import ops
-
         self.lib, self.rank, self.engram = _Library.get(), rank, engram
-        mine = _card()
-        self.direct = direct = one_switch(mine, str(pair(pp, mine, partner)))
-        source, handle = pair(pp, None, partner)  # type: ignore[misc]
         lib = self.lib
-        self.block = HostBlock.open(source)
-        self.landing: int = ops.open_mem_handle(handle) if direct else self.block.ptr + _PAGE
+        self.direct, self.block, self.landing = open_send_rail(pp, partner)
         words = self.block.view
         self.turns = _Turns(torch.zeros(1, dtype=torch.int32), [words[: lib.hop_tiles(int(engram))]])
 
@@ -263,24 +324,12 @@ class HopTake:
         self, rank: int, pp: dist.ProcessGroup, tp: dist.ProcessGroup, partner: int, mirror: bool, engram: bool = False,
         stream_wait: bool = False,
     ) -> None:
-        from vllm.distributed.device_communicators.custom_all_reduce import CustomAllreduce, ops
-
         lib = self.lib = _Library.get()
         self.rank, self.mirror, self.engram = rank, mirror, engram
         self.device = torch.device("cuda", torch.cuda.current_device())
-        mine = _card()
-        self.direct = direct = one_switch(mine, str(pair(pp, mine, partner)))
-        self.block = HostBlock.make(_PAGE + (0 if direct else SLOTS * lib.landing))
-        runtime, handle = CudaRTLibrary(), None
-        self.landing = self.block.ptr + _PAGE
-        if direct:
-            self.landing, handle = ops.allocate_shared_buffer_and_handle(SLOTS * lib.landing)
-            runtime.cudaMemset(ct.c_void_p(self.landing), 0, SLOTS * lib.landing)
-        self.relays: list[int] = CustomAllreduce.create_shared_buffer(SLOTS * lib.relay, group=tp)
-        runtime.cudaMemset(ct.c_void_p(self.relays[rank]), 0, SLOTS * lib.relay)
-        torch.cuda.synchronize()
-        dist.barrier(group=tp)
-        pair(pp, (self.block.source, handle), partner)
+        self.direct, self.block, self.landing, self.relays = open_take_rail(
+            rank, pp, tp, partner, lib.landing, lib.relay
+        )
         words = self.block.view
         self.turns = _Turns(words[lib.tiles : lib.tiles + 1], [])
         self.taken, self.status = self.block.ptr, self.block.ptr + 4 * lib.tiles

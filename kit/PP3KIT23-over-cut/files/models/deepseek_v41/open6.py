@@ -147,14 +147,33 @@ class Open6:
             self.announced = True
         return hidden, pre
 
-    def take(self, table: int, tokens: int) -> Tensor:
+    def door(self, table: int) -> None:
+        """Only one block waits for the reader while the main stream runs."""
+        io = self.io
+        if table not in (0, 1) or not io.ready or io.control_view is None:
+            raise ValueError(f"{KNOB}: the door of Engram table {table}")
+        # Leave the original ABI usable when the switch is off.
+        door = self.lib.open6_door
+        door.argtypes = [_P, _P, _P]
+        code = door(
+            io.control_view.data_ptr() + table * io.channel_words * 8,
+            io.counters.data_ptr() + table * 8,
+            self.stream(),
+        )
+        if code:
+            raise RuntimeError(f"{KNOB}: door failed with CUDA {code}")
+
+    def take(self, table: int, tokens: int, *, beside: bool = False) -> Tensor:
         """SharedEngramRank.lookup: wait for the reader, the rows as FP16 [tokens, 6144], and say that they are used."""
         io, count = self.io, tokens * HEADS
         if table not in (0, 1) or not 0 < tokens <= ROWS or not io.ready or io.mapped is None or io.control_view is None:
             raise ValueError(f"{KNOB}: Engram table {table}, {tokens} tokens")
         channel = io.control_view.data_ptr() + table * io.channel_words * 8
         out = torch.empty(tokens, ENGRAM, dtype=torch.float16, device=self.device)
-        self._launch("take", _Take(
+        if beside:
+            self.lib.open6_ready.argtypes = [ct.POINTER(_Take), _P]
+            self.door(table)
+        self._launch("ready" if beside else "take", _Take(
             channel=channel, request=channel + (8 + self.rank * io.rank_words) * 8, counter=io.counters.data_ptr() + table * 8,
             statistics=io.statistics.data_ptr() + table * 32, rows=io.mapped.data_ptr() + table * io.maximum * ROW_BYTES,
             out=_at(out, (tokens, ENGRAM), torch.float16, self.device, 16), done=self.done.data_ptr() + table * 4, count=count,

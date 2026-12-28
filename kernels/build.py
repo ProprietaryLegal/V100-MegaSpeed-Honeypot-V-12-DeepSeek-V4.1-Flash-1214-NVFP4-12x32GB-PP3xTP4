@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build every library of libraries.toml and put it where the engine looks for it. No card is used.
 
-    kernels/build.py --engine engine/src --cuda-12.8 DIR --cuda-12.6 DIR --cuda-12.4 DIR --out DIR --site SITE_PACKAGES --bench DIR [--jobs N] [NAME ...]
+    kernels/build.py --engine engine/src --cuda-12.8 DIR --cuda-12.6 DIR --cuda-12.4 DIR --cutlass DIR --out DIR
+                     --site SITE_PACKAGES --bench DIR [--jobs N] [NAME ...]
 
 Run it with the Python the server runs on: a torch extension only loads into the torch it was built with. scripts/build.sh does all of this.
 OUT/<name>/ keeps the library and the compiler's report. A kernel that keeps registers in memory ("spills") stops the build unless the table says
@@ -58,6 +59,7 @@ class Library:
 class Place:
     engine: Path
     cuda: dict[str, Path]
+    cutlass: Path
     out: Path
     site: Path
     bench: Path
@@ -161,9 +163,10 @@ def build(lib: Library, place: Place) -> str:
     sources, defines = [str(src / s) for s in lib.sources], [f"-D{d}" for d in lib.define]
     match lib.build:
         case "recipe":
-            for key in ("EVICT", "PLAN", "FLAGS", "STAMPS", "CHOOSE", "PER"):
+            for key in ("EVICT", "PLAN", "FLAGS", "STAMPS", "CHOOSE", "PER", "NAME", "DEFINES", "FEW_FLAGS", "PLACE_FLAGS"):
                 env.pop(key, None)
             env["PYTHON"] = sys.executable
+            env["CUTLASS_INCLUDE"] = str(place.cutlass)
             if lib.name.endswith("_evict"):
                 env["EVICT"] = "1"
             args = ["bash", str(src / "build.sh"), str(out)]
@@ -207,7 +210,7 @@ def build(lib: Library, place: Place) -> str:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("--engine", "--cuda-12.8", "--cuda-12.6", "--cuda-12.4", "--out", "--site", "--bench"):
+    for name in ("--engine", "--cuda-12.8", "--cuda-12.6", "--cuda-12.4", "--cutlass", "--out", "--site", "--bench"):
         p.add_argument(name, type=lambda x: Path(x).resolve(), required=True)
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("names", nargs="*")
@@ -215,7 +218,9 @@ def main() -> None:
     table = libraries()
     if unknown := [n for n in a["names"] if n not in table]:
         raise SystemExit(f"kernels/build.py: no such library: {unknown}")
-    place = Place(a["engine"], {r: a[f"cuda_{r}"] for r in ("12.8", "12.6", "12.4")}, a["out"], a["site"], a["bench"])
+    place = Place(a["engine"], {r: a[f"cuda_{r}"] for r in ("12.8", "12.6", "12.4")}, a["cutlass"], a["out"], a["site"], a["bench"])
+    if not (place.cutlass / "cutlass/cutlass.h").is_file():
+        raise SystemExit(f"kernels/build.py: NVIDIA CUTLASS is not in {place.cutlass}; the engine's own build fetches it")
     for release, home in place.cuda.items():
         said = subprocess.run([str(home / "bin/nvcc"), "--version"], check=True, capture_output=True, text=True).stdout
         if f"release {release}," not in said:

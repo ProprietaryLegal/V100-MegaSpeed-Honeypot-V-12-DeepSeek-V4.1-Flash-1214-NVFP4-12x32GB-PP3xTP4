@@ -34,6 +34,7 @@ pointers the graphs baked stay valid). The model state decides when
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -50,6 +51,19 @@ logger = init_logger(__name__)
 _C2_FIELDS = ("partial", "candidates", "metadata", "position")
 _HASH_FIELDS = ("history", "candidates", "metadata")
 _PENDING_FIELDS = ("pending_length", "pending_position", "pending_prefill")
+RINGS_BESIDE = "VLLM_V41_RINGS_BESIDE"
+
+
+@dataclass(frozen=True, slots=True)
+class _RingLane:
+    stream: torch.cuda.Stream
+    space: torch.Tensor  # One reserved pinned host slice per slot.
+
+
+@dataclass(frozen=True, slots=True)
+class _Copying:
+    host: torch.Tensor
+    landed: torch.cuda.Event  # Recorded after the last ring of this slot.
 
 
 def copy_rings_to_host(rings: list[torch.Tensor], host: torch.Tensor) -> None:
@@ -83,6 +97,8 @@ def _fresh(tensor: torch.Tensor) -> torch.Tensor:
 
 
 class V41Slots:
+    beside: _RingLane | None = None
+
     def __init__(self, model: DeepseekV41Model, num_slots: int, group: Any):
         from vllm.model_executor.kernels.deepseek_v41_compression import V41C2State
 
@@ -149,7 +165,7 @@ class V41Slots:
         self.counts = counts
         # VLLM_V41_SNAPSHOT_HIT: per slot, the host copy of its rings (None
         # until the slot's first snapshot).
-        self._ring_host: list[torch.Tensor | None] = [None] * num_slots
+        self._ring_host: list[torch.Tensor | _Copying | None] = [None] * num_slots
         logger.info(
             "V4.1 slots (VLLM_V41_MULTI_SEQ): %d slots; per slot %d window "
             "rings, %d C2 states, hash state %s, pending buffers, stage "
@@ -165,31 +181,80 @@ class V41Slots:
         )
 
     # -- VLLM_V41_SNAPSHOT_HIT -------------------------------------------
+    def copy_beside(self, stream: torch.cuda.Stream) -> None:
+        """Before the first step. X/Y borrow the chunk sender's stream so the
+        copies cannot get between parts of a hand-off. P overlaps its head."""
+        if self.beside is not None or any(h is not None for h in self._ring_host):
+            raise RuntimeError(f"{RINGS_BESIDE}: snapshots already started")
+        rings = self.rings(0)
+        if not rings or any(
+            r.shape != rings[0].shape or r.dtype != rings[0].dtype for r in rings
+        ):
+            raise ValueError(f"{RINGS_BESIDE}: expected uniform window rings")
+        space = torch.empty(
+            (self.num_slots, len(rings), *rings[0].shape),
+            dtype=rings[0].dtype,
+            device="cpu",
+            pin_memory=True,
+        )
+        self.beside = _RingLane(stream, space)
+
+    def _before_write(self, slot: int) -> None:
+        """Order the next writer without stopping the host. Another stream
+        can still bind the same slot before this wait has run."""
+        copy = self._ring_host[slot]
+        if isinstance(copy, _Copying):
+            if copy.landed.query():
+                self._ring_host[slot] = copy.host
+            else:
+                torch.cuda.current_stream().wait_event(copy.landed)
+
     def rings(self, slot: int) -> list[torch.Tensor]:
         """The slot's window rings, in module order."""
+        if self.beside is not None:
+            self._before_write(slot)  # A store import also writes unbound rings.
         return [
             values[slot] for _, key, values in self._entries if key == "window_ring"
         ]
 
     def ring_host_bytes(self) -> int:
-        """Host memory of the ring snapshots of all slots (0 before the first)."""
+        """Host memory reserved for snapshots, including unused pinned space."""
+        if self.beside is not None:
+            return self.beside.space.nbytes
         return sum(
             host.numel() * host.element_size()
             for host in self._ring_host
-            if host is not None
+            if isinstance(host, torch.Tensor)
         )
 
     def has_ring_snapshot(self, slot: int) -> bool:
         return self._ring_host[slot] is not None
 
     def snapshot_rings(self, slot: int) -> None:
-        """Copy the slot's rings to host memory (pageable: nothing is pinned
-        or registered with the driver)."""
+        """Take the snapshot on the stream that just finished the prompt."""
         rings = self.rings(slot)
+        if self.beside is not None:
+            stream = self.beside.stream
+            pinned = self.beside.space[slot]
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(stream):
+                for target, ring in zip(pinned, rings, strict=True):
+                    target.copy_(ring, non_blocking=True)
+            self._ring_host[slot] = _Copying(pinned, stream.record_event())
+            logger.info_once(
+                "%s ran: %d rings per slot, %d pinned bytes",
+                RINGS_BESIDE,
+                len(rings),
+                self.beside.space.nbytes,
+                scope="process",
+                key=RINGS_BESIDE,
+            )
+            return
         host = self._ring_host[slot]
         if host is None:
             host = torch.empty((len(rings), *rings[0].shape), dtype=rings[0].dtype)
             self._ring_host[slot] = host
+        assert isinstance(host, torch.Tensor)
         copy_rings_to_host(rings, host)
 
     def store_fields(self, slot: int) -> dict[str, Any]:
@@ -227,6 +292,9 @@ class V41Slots:
         host = self._ring_host[slot]
         if host is None:
             raise RuntimeError(f"V4.1 slots: slot {slot} has no ring snapshot")
+        if isinstance(host, _Copying):
+            host.landed.synchronize()
+            host = self._ring_host[slot] = host.host
         return host
 
     def rings_on_host(self, slot: int) -> torch.Tensor:
@@ -239,16 +307,17 @@ class V41Slots:
 
     def restore_rings(self, slot: int) -> None:
         """Copy the slot's last snapshot back into its rings."""
-        host = self._ring_host[slot]
-        if host is None:
-            raise RuntimeError(f"V4.1 slots: slot {slot} has no ring snapshot")
+        host = self.ring_snapshot(slot)
         copy_rings_from_host(self.rings(slot), host)
 
     def bind(self, slot: int) -> None:
-        if slot == self.current:
-            return
         if not 0 <= slot < self.num_slots:
             raise ValueError(f"V4.1 slots: slot {slot} outside 0..{self.num_slots - 1}")
+        if self.beside is not None:
+            # A graph reuses pointers even if no dictionary entry changes.
+            self._before_write(slot)
+        if slot == self.current:
+            return
         for namespace, key, values in self._entries:
             namespace[key] = values[slot]
         self.current = slot

@@ -30,6 +30,15 @@ Rules of the lanes (each has a broken version its test catches):
 4. A prompt step of at most ``SMALL`` rows is sent Uncut, once no lane holds a chunk of that chat or one that the
    workers save from (a request may start from a save that is still to come).
 5. A slot and the blocks of a chat are given away only when no lane holds a chunk of it.
+
+With VLLM_V41_READ_HALF the last board helps the first one while a chat reads alone (read_half.py). Such a chunk, a
+``HalfCut``, passes the first board in three Parts, and up to three of them are there, a third apart:
+
+6. In a Part every one of them goes on by a third, unless the chunk before it is only one third ahead: so at most
+   one leaves the first board in a Part, and no two are ever in the same third.
+7. No other chunk is on the first board with them, and no round and no small step goes out while it holds one.
+8. In a Part that runs every chunk to its end, a board may end one while the chunk before it begins on the next
+   board: that one leaves the landing place first (rule 3 would halve the speed of such a read).
 """
 
 from __future__ import annotations
@@ -38,6 +47,8 @@ import enum
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+
+from vllm.models.deepseek_v41 import read_half
 
 KNOB = "VLLM_V41_READ_SLICES"
 CALM_KNOB = "VLLM_V41_READ_SLICES_CALM"
@@ -194,6 +205,19 @@ class Cut:
 
 
 @dataclass(frozen=True)
+class HalfCut(Cut):
+    """A chunk whose attention the last board makes while the first one runs it, in three thirds there.
+    ``start``: its first row in the chat's prompt."""
+
+    start: int
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.parts[0] != read_half.THIRDS or not read_half.takes(self.start, self.rows):
+            raise Fault(f"{read_half.KNOB}: not a chunk to share: {self}")
+
+
+@dataclass(frozen=True)
 class Uncut:
     pass
 
@@ -226,6 +250,27 @@ class Work:
     def ends(self, board: int) -> bool:
         return self.end == self.cut.parts[board]
 
+    def leaves(self, board: int) -> Cut | None:
+        """The chunk that ends on ``board`` with this work."""
+        return self.cut if self.ends(board) else None
+
+
+@dataclass(frozen=True)
+class Braid:
+    """The first board's step while the last one helps: a third of each of its chunks, the oldest first.
+    ``opens``: a run of such chunks begins with this one, the last board has nothing yet of what was before it."""
+
+    works: tuple[Work, ...]
+    opens: bool
+
+    @property
+    def step(self) -> read_half.Step:
+        starts = tuple(w.cut.start for w in self.works if isinstance(w.cut, HalfCut))
+        return read_half.Step(starts, tuple(w.first for w in self.works), self.opens)
+
+    def leaves(self, board: int) -> Cut | None:
+        return self.works[0].leaves(board)
+
 
 @dataclass
 class _Place:
@@ -237,10 +282,11 @@ class _Place:
 class Lanes:
     """Where every cut chunk is, worked out from the stream alone (the same on every card)."""
 
-    def __init__(self, boards: int, lag: Sequence[int]) -> None:
+    def __init__(self, boards: int, lag: Sequence[int], half: bool = False) -> None:
         if len(lag) != boards - 1:
             raise ValueError(f"{KNOB}: {boards} boards, lags {tuple(lag)}")
         self.boards = boards
+        self.half = half  # VLLM_V41_READ_HALF: rules 6 to 8
         self.lag = tuple(lag)
         self.lane: list[list[_Place]] = [[] for _ in range(boards)]
         self.count = 0
@@ -272,20 +318,65 @@ class Lanes:
     def empty(self) -> bool:
         return not any(self.lane)
 
-    def advance(self, enter: Cut | None, parts: int) -> tuple[tuple[Work | None, ...], Cut | None]:
+    def in_thirds(self) -> bool:
+        """The first board holds chunks that the last one helps with."""
+        return any(isinstance(p.cut, HalfCut) for p in self.lane[0])
+
+    def room_for_a_third(self) -> bool:
+        """One more of them may enter."""
+        here = self.lane[0]
+        return len(here) < read_half.THIRDS and all(isinstance(p.cut, HalfCut) and p.done for p in here)
+
+    def _follow(self, heads: Sequence[_Place | None], stop: list[bool]) -> None:
+        """Rule 8, from the last board to the first: which boards need not stop for a chunk that begins behind them."""
+        for board in reversed(range(self.boards - 1)):
+            place, begins = heads[board], heads[board + 1]
+            if place is None or begins is None or begins.done or begins.cut.parts[board + 1] <= stop[board + 1]:
+                continue
+            stop[board] = any(
+                q is not begins and q.done == 0 and q.cut.lane is place.cut.lane for q in self.lane[board + 1]
+            )
+
+    def _thirds(self, stop: bool, moved: list[tuple[int, _Place]]) -> Braid | None:
+        """Rule 6: a third of every chunk on the first board. ``stop``: the oldest may not leave it."""
+        works, ahead = [], read_half.THIRDS + 1
+        opens = len(self.lane[0]) == 1 and self.lane[0][0].done == 0
+        for place in self.lane[0]:
+            end = place.done + 1
+            if end < ahead and not (stop and end == read_half.THIRDS):
+                works.append(Work(place.cut, place.done, end))
+                place.done = end
+                if end == read_half.THIRDS:
+                    moved.append((0, place))
+            ahead = place.done
+        return Braid(tuple(works), opens) if works else None
+
+    def advance(self, enter: Cut | None, parts: int) -> tuple[tuple[Work | Braid | None, ...], Cut | None]:
         """One Part: what each board runs, and the chunk that leaves the last board."""
         if enter is not None:
             if len(enter.parts) != self.boards:
                 raise Fault(f"{KNOB}: a chunk for {len(enter.parts)} boards, there are {self.boards}")
+            if isinstance(enter, HalfCut):
+                here = [p.cut for p in self.lane[0] if isinstance(p.cut, HalfCut)]
+                follows = not here or (here[-1].chat, here[-1].start + here[-1].rows) == (enter.chat, enter.start)
+                if not self.half or not self.room_for_a_third() or not follows:
+                    raise Fault(f"{read_half.KNOB}: chunk {enter.number} has no place on the first board")
+            elif self.in_thirds():
+                raise Fault(f"{read_half.KNOB}: chunk {enter.number} enters beside one that the last board helps with")
             self.lane[0].append(_Place(enter))
         whole = parts >= WHOLE
         heads = [self._head(b, whole) for b in range(self.boards)]
         stop = [p is not None and self._blocked(b, p) for b, p in enumerate(heads)]
-        works: list[Work | None] = []
+        if whole and self.half:
+            self._follow(heads, stop)
+        works: list[Work | Braid | None] = []
         moved: list[tuple[int, _Place]] = []
         for board, place in enumerate(heads):
             if place is None:
                 works.append(None)
+                continue
+            if board == 0 and isinstance(place.cut, HalfCut):
+                works.append(self._thirds(stop[0], moved))
                 continue
             end = min(place.cut.parts[board] - stop[board], place.done + parts)
             if end <= place.done:
@@ -322,6 +413,11 @@ class Reading:
 
     chat: str
     rows: int
+
+
+@dataclass(frozen=True)
+class Shareable(Reading):
+    """That chunk is one the last board may help with, and there are free blocks for it."""
 
 
 @dataclass(frozen=True)
@@ -370,6 +466,11 @@ class SendPart:
 
 
 @dataclass(frozen=True)
+class SendHalf(SendPart):
+    """A Part that a chunk enters with the last board's help."""
+
+
+@dataclass(frozen=True)
 class SendSmall:
     """A prompt step of at most SMALL rows, uncut, between the parts of other chunks."""
 
@@ -396,6 +497,7 @@ class ReadSlices:
     layout: Layout
     ms: int
     calm_s: float  # a lone reader is cut while other chats were seen beside it within so many seconds
+    half: bool = False  # VLLM_V41_READ_HALF
     lanes: Lanes = field(init=False)
     enabled: bool = field(default=True, init=False)  # VLLM_V41_COMPANY_FILE
     draining: bool = field(default=False, init=False)
@@ -408,7 +510,9 @@ class ReadSlices:
     def __post_init__(self) -> None:
         if self.ms not in (15, 30) or self.calm_s < 0:
             raise ValueError(f"{KNOB}: parts of {self.ms} ms, {CALM_KNOB} {self.calm_s}")
-        self.lanes = Lanes(self.layout.boards, self.layout.lag[self.ms])
+        if self.half and self.layout.layers != read_half.STAGES:
+            raise ValueError(f"{read_half.KNOB}: boards of {self.layout.layers} layers, made for {read_half.STAGES}")
+        self.lanes = Lanes(self.layout.boards, self.layout.lag[self.ms], self.half)
 
     @property
     def boards(self) -> int:
@@ -450,10 +554,14 @@ class ReadSlices:
                 return SendPart(None, WHOLE)
             self.draining = False
             return Today()  # it sets the chat back
+        if self.lanes.in_thirds():  # rule 7
+            if len(self.flight) >= self.boards:
+                return Wait()
+            return self._half(view) or SendPart(None, WHOLE)
         if not self.cutting(view):
             self.owed.clear()
             self.known.clear()
-            return Wait() if len(self.flight) >= self.boards else Today()
+            return Wait() if len(self.flight) >= self.boards else self._half(view) or Today()
         writers = {w.chat: w for w in view.writers}
         self.owed = [c for c in self.owed if c in writers]
         self.known &= writers.keys()
@@ -465,7 +573,7 @@ class ReadSlices:
         if not writers:
             if len(self.flight) >= self.boards:
                 return Wait()
-            return self._small(view.reader) or self._part(view, 1 if self._calm(view.now) else WHOLE)
+            return self._half(view) or self._small(view.reader) or self._part(view, 1 if self._calm(view.now) else WHOLE)
         spacing = self.flight and isinstance(self.flight[-1].step, Part | Empty)
         if spacing and view.step < min(w.eligible for w in view.writers):
             return SendEmpty()
@@ -477,6 +585,19 @@ class ReadSlices:
         if self.owed or sum(isinstance(f.step, Part) for f in self.flight) >= 2:
             return Wait()
         return self._small(view.reader) or self._part(view, 1)
+
+    def _half(self, view: View) -> SendHalf | None:
+        """The next chunk of a chat that reads alone, with the last board's help."""
+        if (
+            self.half
+            and self.enabled
+            and isinstance(view.reader, Shareable)
+            and view.open == 1
+            and not self._calm(view.now)
+            and self.lanes.room_for_a_third()
+        ):
+            return SendHalf(view.reader, WHOLE)
+        return None
 
     def _small(self, reader: Reader | None) -> SendSmall | None:
         if isinstance(reader, Reading) and reader.rows <= SMALL and self.small_may_go(reader.chat):
@@ -510,9 +631,18 @@ class ReadSlices:
         return Cut(number, chat, slot, rows, self.layout.parts(rows, self.ms, layers_read), Lane.READ, ends_prompt,
                    saves)
 
+    def half_cut(
+        self, chat: str, slot: int, start: int, rows: int, layers_read: int | None, ends_prompt: bool, saves: bool
+    ) -> HalfCut:
+        cut = self.cut(chat, slot, rows, layers_read, ends_prompt, saves)
+        parts = (read_half.THIRDS, *cut.parts[1:])
+        return HalfCut(cut.number, chat, slot, rows, parts, cut.lane, ends_prompt, saves, start)
+
     def send_uncut(self, chats: tuple[str, ...], rows: int, ends: str | None) -> Uncut:
         if not chats:
             raise Fault(f"{KNOB}: an uncut step of nobody")
+        if self.lanes.in_thirds():
+            raise Fault(f"{read_half.KNOB}: a step of {chats} while the last board helps the first one")
         if rows > SMALL * len(chats) and not self.lanes.empty():
             raise Fault(f"{KNOB}: an uncut chunk of {rows} rows while chunks are in the lanes")
         if any(self.lanes.holds(c) for c in chats):

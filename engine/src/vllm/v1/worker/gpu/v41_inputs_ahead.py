@@ -12,8 +12,9 @@ the next step would do first, and launches the whole preparation behind it. The 
 - nothing prepared: it does everything itself, as without the switch;
 - prepared, and it is the round expected: it takes the inputs and replays its graph. New blocks for the request came with it: their two
   launches are made again, behind the write of the blocks;
-- prepared, and it is another step (the chat ended, another chat's turn, a prompt): only the ring has been turned. Its own preparation
-  writes the same buffers, behind the one that is not used.
+- prepared, but the chat ended, another chat or prompt runs, or COPY_AHEAD
+  supplies explicit tokens. Only the ring advanced. Preparation writes those
+  buffers again on the same stream.
 
 So the card gets today's launches in today's order, and between them some that write only those buffers and wait for nothing. No board
 waits for another in a new way, and a round takes the same bytes either way. ``check`` prepares every round a second time in the ordinary
@@ -202,7 +203,11 @@ class InputsAhead:
 
     @staticmethod
     def _expected(ahead: Ahead, schedule: SchedulerOutput) -> bool:
-        return is_round(schedule) == ahead.round.request and not schedule.scheduled_new_reqs
+        return (
+            is_round(schedule) == ahead.round.request
+            and not schedule.scheduled_new_reqs
+            and schedule.v41_round is None
+        )
 
     def take(self, ahead: Ahead, schedule: SchedulerOutput, desc: BatchExecutionDescriptor) -> Inputs | None:
         """The step's inputs if it is the round that was prepared. Called after the step's new blocks are written."""

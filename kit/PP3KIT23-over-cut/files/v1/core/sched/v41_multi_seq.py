@@ -83,6 +83,7 @@ import numpy as np
 
 import vllm.envs as envs
 from vllm.logger import init_logger
+from vllm.models.deepseek_v41 import last_rows, read_half
 from vllm.v1.core.sched import v41_read_slices as read_slices
 from vllm.v1.token_i32 import common_len
 
@@ -180,15 +181,15 @@ def prefix_log_requested() -> bool:
 SNAPSHOT_HIT_KNOB = "VLLM_V41_SNAPSHOT_HIT"
 # attention_ops.WINDOW_RING: each ring layer keeps the row of position q in
 # ring row q % 256, so a forward that ends at e leaves the rows of [e - 256, e).
-RING_ROWS = 256
+RING_ROWS = last_rows.RING
 # attention_ops._attention_addresses: the row at position q attends q - 127 .. q.
 # A forward that starts at s takes the rows of [s - 127, s) from the ring.
-RING_WINDOW = 127
+RING_WINDOW = last_rows.REACH
 # prefill_skip.py (the cone): a prefill forward that ends at least
 # VLLM_V41_PREFILL_SKIP_ROWS rows before the prompt's end may skip layers 21-39
 # and zero their rings; the ring of layer L then holds exact rows again from
 # 127 * (L - 21) rows after the skipped forward's end: 2286 for layer 39.
-SKIP_CONE = RING_WINDOW * 18
+SKIP_CONE = RING_WINDOW * (last_rows.LAYERS - 2 - last_rows.SOURCE)
 
 
 # VLLM_V41_ROUND_AHEAD: the rows of a decode round, one token and five drafts.
@@ -564,7 +565,7 @@ class RingTrack:
     on the first stage and been taken back; what it wrote counts everywhere.
     """
 
-    __slots__ = ("skip_rows", "ahead", "lo", "end", "snap_lo", "snap_end")
+    __slots__ = ("skip_rows", "cone", "ahead", "lo", "end", "snap_lo", "snap_end")
 
     def __init__(self, skip_rows: int = 0, ahead: int = 0) -> None:
         if skip_rows < 0 or 0 < skip_rows < SKIP_CONE + RING_ROWS:
@@ -574,6 +575,7 @@ class RingTrack:
                 f"{SKIP_CONE + RING_ROWS})"
             )
         self.skip_rows = skip_rows
+        self.cone = last_rows.enabled()
         self.ahead = ahead
         self.lo = 0
         self.end = 0
@@ -662,7 +664,11 @@ class RingTrack:
         written = self.end + (self.ahead if start >= prompt_len else 0)
         self.lo = max(self.lo, written - RING_ROWS)
         if self.skip_rows > 0 and self.end <= prompt_len - self.skip_rows:
+            # Marks use the same length-independent bound on every visit.
             self.lo = max(self.lo, self.end + SKIP_CONE)
+        elif self.cone and start < prompt_len:
+            # The shortest window suffix is the input to layer 39.
+            self.lo = max(self.lo, last_rows.floor(last_rows.LAYERS - 2, prompt_len))
         if self.end != prompt_len:
             return False
         self.snap_lo, self.snap_end = self.lo, self.end
@@ -2065,9 +2071,11 @@ class V41SchedulerMultiSeq:
         exclusive_waiting: bool,
         open_requests: int,
         now: float,
+        room: bool = False,
     ) -> read_slices.Choice:
         """What the step numbered ``step`` is to be; ``begin_step`` or
-        ``begin_cut`` carries it out."""
+        ``begin_cut`` carries it out. ``room``: VLLM_V41_READ_HALF is on and
+        there are free blocks for chunks that overtake one another."""
         slices = self.slices
         assert slices is not None
         writers = tuple(
@@ -2078,7 +2086,7 @@ class V41SchedulerMultiSeq:
         view = read_slices.View(
             step,
             writers,
-            self._next_reader(running, has_waiting, can_admit, exclusive_waiting),
+            self._next_reader(running, has_waiting, can_admit, exclusive_waiting, room),
             open_requests,
             now,
         )
@@ -2086,7 +2094,12 @@ class V41SchedulerMultiSeq:
         return self.choice
 
     def _next_reader(
-        self, running: list[Request], has_waiting: bool, can_admit: bool, exclusive_waiting: bool
+        self,
+        running: list[Request],
+        has_waiting: bool,
+        can_admit: bool,
+        exclusive_waiting: bool,
+        room: bool,
     ) -> read_slices.Reader | None:
         """Whose chunk is next, by today's rules among readers: a prompt that
         is in its last rows first, else the one that waited longest, and a
@@ -2118,6 +2131,15 @@ class V41SchedulerMultiSeq:
         rows = self.prompt_chunk_rows(
             request, computed, min(request.num_tokens - computed, self.token_budget)
         )
+        if (
+            room
+            and read_half.takes(computed, rows)
+            and (
+                slices.lanes.in_thirds()
+                or read_half.pays(request.num_tokens - computed)
+            )
+        ):
+            return read_slices.Shareable(request.request_id, rows)
         return read_slices.Reading(request.request_id, rows)
 
     def begin_cut(
@@ -2205,14 +2227,20 @@ class V41SchedulerMultiSeq:
             request = requests[chat]
             end = request.num_computed_tokens + n
             params = request.sampling_params
-            stops = (
-                0 < self.read_skip_rows <= request.num_prompt_tokens - end
-                and (params is None or params.prompt_logprobs is None)
-            )
-            cut = slices.cut(
-                chat, slots[chat], n, read_slices.LAYERS_WHEN_SKIPPED if stops else None,
-                end >= request.num_tokens, saves,
-            )
+            layers_read = None
+            if params is None or params.prompt_logprobs is None:
+                if last_rows.enabled():
+                    plan = last_rows.plan(end - n, n, request.num_prompt_tokens)
+                    if plan is not None and plan.stop is not None:
+                        layers_read = plan.stop + 1
+                elif 0 < self.read_skip_rows <= request.num_prompt_tokens - end:
+                    layers_read = read_slices.LAYERS_WHEN_SKIPPED
+            ends = end >= request.num_tokens
+            if isinstance(part, read_slices.SendHalf):
+                start = request.num_computed_tokens
+                half = slices.half_cut(chat, slots[chat], start, n, layers_read, ends, saves)
+                return slices.send_part(half, part.parts)
+            cut = slices.cut(chat, slots[chat], n, layers_read, ends, saves)
             return slices.send_part(cut, part.parts)
         if not scheduled:
             sends = isinstance(choice, read_slices.SendRound | read_slices.SendSmall)

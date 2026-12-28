@@ -41,11 +41,13 @@ from vllm.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from vllm.models.deepseek_v41 import multi_rows
+from vllm.models.deepseek_v41.draft5 import DraftRound, Window
 from vllm.models.deepseek_v41.draft_accept import ROWS as ACCEPT_ROWS
 from vllm.models.deepseek_v41.draft_accept import ShardAccept
 from vllm.models.deepseek_v41.draft_accept import build as build_shard_accept
 from vllm.models.deepseek_v41.draft_context import MIN_SPLIT_ROWS, RANKS, ContextShare, keep_rows
 from vllm.models.deepseek_v41.live_rows import DEAD
+from vllm.models.deepseek_v41.tail6 import Chosen, Requests, Tail6
 from vllm.v1.kv_cache_interface import KVCacheConfig
 from vllm.v1.spec_decode import coupled_draw
 from vllm.v1.worker.gpu.attn_utils import build_attn_metadata
@@ -66,6 +68,8 @@ from vllm.v1.worker.utils import AttentionGroup
 
 if TYPE_CHECKING:
     from vllm.models.deepseek_v41.group_step import StepPlan
+    from vllm.v1.worker.gpu.sample.sampler import Sampler
+    from vllm.v1.worker.gpu.states import RequestState
 
 logger = init_logger(__name__)
 
@@ -94,6 +98,14 @@ class V41DSparkSpeculator(DSparkSpeculator):
     _window_first: bool = False
     _late_share: ContextShare | None = None
     _late_context: tuple[list[torch.Tensor], torch.Tensor, dict[str, torch.Tensor], ContextShare] | None = None
+    _draft_round: DraftRound | None = None  # VLLM_V41_DRAFT5
+    # VLLM_V41_TAIL6: the launch; within a step the round whose tokens _accept_from_shards chose, and its count of refused guesses
+    # from rejected_later until propose, while this class keeps the round's books.
+    _tail: Tail6 | None = None
+    _chosen: InputBatch | None = None
+    _rejected: torch.Tensor | None = None
+    # COPY_AHEAD supplies these guesses itself, without a drafter distribution.
+    copied_round: bool = False
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         super().__init__(vllm_config, device)
@@ -186,6 +198,10 @@ class V41DSparkSpeculator(DSparkSpeculator):
             # The cut weighs all five drafts before it drops some (law.py, peeks_ahead).
             raise ValueError("VLLM_V41_MAX_COUPLING does not go with the confidence cut")
         self.model.prepare_draft_chain()
+        self.model.prepare_draft5(self.parallel_drafting_token_id)
+        if self.model.draft5 is not None and self.draft_logits is not None:
+            raise ValueError("VLLM_V41_DRAFT5 keeps no probabilities of its guesses for the rejection sampler")
+        self.model.prepare_guess6()
         if envs.VLLM_V41_ACCEPT_TEMP and not envs.VLLM_V41_ACCEPT_SHARD:
             raise ValueError("VLLM_V41_ACCEPT_TEMP needs VLLM_V41_ACCEPT_SHARD")
         if envs.VLLM_V41_ACCEPT_SHARD:
@@ -193,6 +209,7 @@ class V41DSparkSpeculator(DSparkSpeculator):
             self._shard_accept = build_shard_accept(layout, self.device)
             if envs.VLLM_V41_ACCEPT_TEMP:
                 logger.info("VLLM_V41_ACCEPT_TEMP=1 active: the check reads its temperature from card memory")
+        self.model.prepare_tail6()
         # The expert storage (and any planner) exists once the target loaded.
         _raise_if_verify_truncation(self.device)
 
@@ -222,6 +239,22 @@ class V41DSparkSpeculator(DSparkSpeculator):
             self._context_keep = self._context_rows_needed(kv_cache_config)
         elif self._window_first_on:
             raise ValueError("VLLM_V41_DRAFT_WINDOW_FIRST=1 needs VLLM_V41_DRAFT_CONTEXT_ROWS=1")
+        if self.model.draft5 is not None:
+            steps = self.draft_block
+            self._draft_round = self.model.draft_round(self._draft_windows(), self.sample_pos[:steps], self.draft_tokens[0, :steps])
+
+    def _draft_windows(self) -> list[Window]:
+        """VLLM_V41_DRAFT5: where each draft layer finds the first request's rows, slots and pages: what every round's prepare step fills."""
+        if self._layer_group_idx is None:
+            raise ValueError("VLLM_V41_DRAFT5: the drafter does not name its caches")
+        windows = []
+        for group in (self.draft_kv_cache_group_ids[i] for i in self._layer_group_idx):
+            block = self.block_tables.kernel_block_sizes[group]
+            if block != self.kv_cache_config.kv_cache_groups[group].kv_cache_spec.block_size:
+                raise ValueError(f"VLLM_V41_DRAFT5: cache group {group} has pages of {block} positions in its table and others in its cache")
+            slots = self._require_query_slot_mappings()[group, : self.draft_block]
+            windows.append(Window(self.input_buffers.positions[: self.draft_block], slots, self.block_tables.input_block_tables[group][0], block))
+        return windows
 
     def _context_rows_needed(self, kv_cache_config: KVCacheConfig) -> int:
         """VLLM_V41_DRAFT_CONTEXT_ROWS=1: the drafter rows before a chunk's end
@@ -316,12 +349,61 @@ class V41DSparkSpeculator(DSparkSpeculator):
             causal=causal,
         )
 
+    # ---------------------------------------------------- a round's books
+
+    def rejected_later(self, input_batch: InputBatch) -> torch.Tensor | None:
+        """VLLM_V41_TAIL6: a round of one request whose tokens this class chose on the card."""
+        chosen, self._chosen = self._chosen, None
+        if self.model.tail is None or chosen is not input_batch or self._require_model_state().group_plan is not None:
+            return None
+        if input_batch.is_prefilling_np[0]:
+            raise RuntimeError("VLLM_V41_TAIL6: guesses were checked inside a prompt")
+        self._rejected = torch.empty(1, dtype=torch.int32, device=self.device)
+        return self._rejected
+
+    def keep_books(
+        self,
+        input_batch: InputBatch,
+        req_states: "RequestState",
+        sampler: "Sampler",
+        sampled_tokens: torch.Tensor,
+        num_sampled: torch.Tensor,
+        aux_hidden_states: list[torch.Tensor] | None,
+    ) -> bool:
+        """VLLM_V41_TAIL6: post_update, the drafter's places, its keys of this round's rows and its first row, in one launch."""
+        if self._rejected is None:
+            return False
+        assert aux_hidden_states is not None
+        if self._tail is None:
+            self._tail = self._build_tail(req_states, sampler)
+            logger.info("VLLM_V41_TAIL6 ran: a round's books, the drafter's keys and its first row in one launch")
+        rows, slot = input_batch.num_tokens, int(input_batch.idx_mapping_np[0])
+        step = Chosen(slot, [tap[:rows] for tap in aux_hidden_states], input_batch.positions[:rows], sampled_tokens, num_sampled)
+        self._tail(step, self._rejected, *self._figures(slot))
+        return True
+
+    def _build_tail(self, req_states: "RequestState", sampler: "Sampler") -> Tail6:
+        assert self.model.draft5 is not None and self.model.tail is not None and self._draft_round is not None
+        requests = Requests(
+            last=req_states.last_sampled_tokens,
+            total=req_states.total_len.gpu,
+            all=req_states.all_token_ids.gpu,
+            bins=sampler.penalties_state.output_bin_counts,
+            computed=req_states.num_computed_tokens.gpu,
+        )
+        return Tail6(self.model.draft5, self.model.tail, requests, self._draft_round.windows, self._draft_round.predicted, self.max_model_len)
+
     # --------------------------------------------------------------- drafts
 
     def propose(self, input_batch: InputBatch, *args: Any, **kwargs: Any):
         self._round = None
         if self._late_context is not None:
             raise RuntimeError("V4.1 draft context: the rows before the last prompt's window were never computed")
+        if self._rejected is not None:  # keep_books has done all that lies in front of the graph
+            self._rejected = None
+            assert self._draft_round is not None
+            self._replay(self._draft_round, int(input_batch.idx_mapping_np[0]))
+            return self.draft_tokens[:1]
         if not kwargs.get("dummy_run", False) and not kwargs.get("is_profile", False):
             state = self._require_model_state()
             num_reqs = input_batch.num_reqs
@@ -454,6 +536,12 @@ class V41DSparkSpeculator(DSparkSpeculator):
             return
         all_greedy, idx_mapping, greedy = round_inputs
         plan = self._group()
+        if self._draft_round is not None and plan is None and num_reqs == 1:
+            assert self._round_slots is not None
+            slot = int(self._round_slots[0])
+            self._draft_round.launches.start(0, self.input_buffers.input_ids[:1].to(torch.int64), *self._figures(slot))
+            self._replay(self._draft_round, slot)
+            return
         with (
             nullcontext()
             if plan is None
@@ -517,6 +605,19 @@ class V41DSparkSpeculator(DSparkSpeculator):
                     self.draft_tokens[:num_reqs, :steps],
                     paths,
                 )
+
+    def _figures(self, slot: int) -> tuple[int, float, int]:
+        """VLLM_V41_DRAFT5: what the draws of a request's round hang on: its stream, its temperature, and the set of scores they are kept in."""
+        assert self.model.max_coupling is not None
+        state = self._require_model_state()
+        return int(state.keys_np[slot]), float(state.temperature_np[slot]), self.model.max_coupling.next_bank(slot)
+
+    def _replay(self, drafts: DraftRound, slot: int) -> None:
+        """VLLM_V41_DRAFT5: one request's guesses into ``draft_tokens``. All that the graph reads of the round has been written in front of it."""
+        if envs.VLLM_V41_LIVE_ROWS:
+            self.model.weigh_draft_rows(self._shard_round)
+            self._shard_round = False
+        drafts(drawn=bool(self._require_model_state().temperature_np[slot] != 0.0))
 
     def _select_drafts(
         self,
@@ -668,6 +769,11 @@ class V41DSparkSpeculator(DSparkSpeculator):
                 # The next check must take this path too: only it knows a dead draft.
                 self._shard_round = not input_batch.has_structured_output_reqs
                 return output
+        if self.copied_round:
+            raise RuntimeError(
+                f"VLLM_V41_COPY_AHEAD: copied round outside ACCEPT_SHARD, "
+                f"{input_batch.num_reqs} requests, {input_batch.num_tokens} rows"
+            )
         if self.model.max_coupling is not None and input_batch.num_reqs == 1:
             slot = int(input_batch.idx_mapping_np[0])
             self.model.max_coupling.checked_elsewhere(slot, int(self._require_model_state().keys_np[slot]))
@@ -787,12 +893,14 @@ class V41DSparkSpeculator(DSparkSpeculator):
         if self._shard_accept is None:
             raise RuntimeError("VLLM_V41_ACCEPT_SHARD: load_model did not build the kernel")
         accept = self._shard_accept
+        self._chosen = input_batch
         temperature = (
             accept.on_card(float(states.temperature.np[slot]))
             if envs.VLLM_V41_ACCEPT_TEMP
             else states.temperature.gpu[slot : slot + 1]
         )
-        coupling = self.model.max_coupling
+        # A copied guess is deterministic. Only the target makes a draw.
+        coupling = None if self.copied_round else self.model.max_coupling
         if coupling is not None and states.temperature.np[slot] != 0.0:
             tokens, kept = coupling.check(
                 model.local_logits(hidden_states, accept.count),

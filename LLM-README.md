@@ -164,6 +164,7 @@ one() (
   echo "$stage"
   "$PY" -I kernels/build.py --engine engine/src \
     --cuda-12.8 "$CUDA_128" --cuda-12.6 "$CUDA_126" --cuda-12.4 "$CUDA_124" \
+    --cutlass "$BUILD_DIR/engine/.deps/cutlass-src/include" \
     --out "$stage/objects" --site "$stage/site" --bench "$stage/bench" --jobs 1 "$1"
 )
 ```

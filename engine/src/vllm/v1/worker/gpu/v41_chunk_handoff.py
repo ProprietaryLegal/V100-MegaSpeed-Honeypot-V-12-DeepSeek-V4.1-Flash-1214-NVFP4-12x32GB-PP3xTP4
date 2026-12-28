@@ -33,7 +33,7 @@ import torch
 
 from vllm import envs
 from vllm.logger import init_logger
-from vllm.models.deepseek_v41 import early_rows
+from vllm.models.deepseek_v41 import early_rows, last_rows
 from vllm.sequence import IntermediateTensors
 from vllm.v1.core.sched.output import SchedulerOutput
 from vllm.v1.worker.gpu.v41_bulk import _ALIGN, _BETWEEN_CARDS, MOVING, BulkSend, BulkTake, Moved, PartsOut, _checked, slot_bytes
@@ -107,9 +107,33 @@ class Expected:
 
 
 @dataclass(frozen=True)
+class ShortResidual:
+    """Y hands P a suffix of hidden and pre, plus the complete source.
+
+    Bind the short count to the digest as well as the header's row word.
+    The scheduled step (including its original length) stays unchanged.
+    """
+
+    rows: int
+
+    def wire_step(self, step: ForwardStep) -> ForwardStep:
+        if not last_rows.shortened(step.rows, self.rows):
+            raise RuntimeError(
+                f"{last_rows.KNOB}: residual {self.rows} of {step.rows} rows"
+            )
+        digest = step.schedule_digest ^ 0x43_4F_4E_45_0000 ^ self.rows
+        return ForwardStep(step.ordinal, self.rows, digest)
+
+    def shape(self, step: ForwardStep, field: TensorField) -> tuple[int, ...]:
+        if field.name in ("hidden", "pre"):
+            return (self.rows, *field.tail)
+        return field.shape(step)
+
+
+@dataclass(frozen=True)
 class Landing:
     step: ForwardStep
-    payload: Payload
+    payload: Payload | ShortResidual
 
 
 @dataclass(frozen=True)
@@ -131,8 +155,22 @@ def _part_sizes(rows: int, rank: int, width: int) -> list[list[int]]:
     return [[prod(shape) * dtype.itemsize for shape, dtype in group] for group in early_rows.stages(rows, rank, width)]
 
 
-def _sizes(step: ForwardStep, fields: tuple[TensorField, ...], cards: int) -> list[int]:
-    return [torch.Size(f.shape(step)).numel() * f.dtype.itemsize // cards for f in fields]
+def _shapes(
+    step: ForwardStep, fields: tuple[TensorField, ...], payload: Payload | ShortResidual
+) -> list[tuple[int, ...]]:
+    if isinstance(payload, ShortResidual):
+        return [payload.shape(step, f) for f in fields]
+    return [f.shape(step) for f in fields]
+
+
+def _sizes(
+    step: ForwardStep, fields: tuple[TensorField, ...], cards: int,
+    payload: Payload | ShortResidual = Payload.FULL,
+) -> list[int]:
+    return [
+        prod(shape) * f.dtype.itemsize // cards
+        for f, shape in zip(fields, _shapes(step, fields, payload), strict=True)
+    ]
 
 
 class ChunkHandoff:
@@ -235,7 +273,33 @@ class ChunkHandoff:
             raise RuntimeError(f"lane {self.lane}: this stage sends nothing")
         step = self._step(self.sent + 1, schedule)
         payload = Payload.MIRROR if isinstance(output, SkippedPrompt) else Payload.FULL
-        shards = self.rounds.quarters(step, output.tensors)
+        control = step
+        if (
+            self.rounds.send_mirror and payload is Payload.FULL
+            and last_rows.enabled() and len(output["hidden"]) < step.rows
+        ):
+            short = ShortResidual(len(output["hidden"]))
+            control = short.wire_step(step)
+            fields = self.rounds.send_schema
+            if tuple(output.tensors) != early_rows.SENDS:
+                raise RuntimeError(
+                    f"{last_rows.KNOB}: outgoing keys {tuple(output.tensors)}"
+                )
+            shards = {}
+            for field in fields:
+                t = output[field.name]
+                if (
+                    t.shape != short.shape(step, field) or t.dtype != field.dtype
+                    or t.device != self.device or not t.is_contiguous()
+                ):
+                    raise RuntimeError(
+                        f"{last_rows.KNOB}: invalid {field.name} {t.shape} {t.dtype} "
+                        f"for {short.rows} of {step.rows} rows"
+                    )
+                parts = t.view(self.tp.world_size, -1)
+                shards[field.name] = parts[self.tp.rank_in_group]
+        else:
+            shards = self.rounds.quarters(step, output.tensors)
         if payload is Payload.MIRROR:
             if not self.rounds.send_mirror:
                 raise RuntimeError(f"lane {self.lane}: unexpected skipped hand-off")
@@ -243,7 +307,7 @@ class ChunkHandoff:
         going = tuple(shards.values())
         if self.own is not None:
             going = self._copy(going)
-        self.headers_out.write(step.control(payload))
+        self.headers_out.write(control.control(payload))
         self.moved = self.bulk_send(going)
         if self.own is None:
             self.moved.wait()
@@ -286,11 +350,21 @@ class ChunkHandoff:
 
     def _land(self, step: ForwardStep, header: torch.Tensor) -> None:
         assert self.bulk_take is not None
-        payload = step.check_control(header, allow_mirror=self.rounds.receive_mirror, allow_early=self.early_take)
+        payload: Payload | ShortResidual
+        rows = int(header[1])
+        if self.rounds.receive_mirror and 0 < rows < step.rows and last_rows.enabled():
+            payload = ShortResidual(rows)
+            payload.wire_step(step).check_control(header)
+        else:
+            payload = step.check_control(
+                header, allow_mirror=self.rounds.receive_mirror,
+                allow_early=self.early_take,
+            )
         if payload is Payload.EARLY:
             self.incoming = LandingInParts(step, self._land_in_parts(step.rows))
             return
-        self.bulk_take.land(_sizes(step, self._fields(payload), self.tp.world_size))
+        fields = self._fields(payload)
+        self.bulk_take.land(_sizes(step, fields, self.tp.world_size, payload))
         self.incoming = Landing(step, payload)
 
     def _land_in_parts(self, rows: int) -> list[early_rows.Part]:
@@ -316,7 +390,7 @@ class ChunkHandoff:
             raise RuntimeError(f"{early_rows.SWITCH}=check: {rows} rows, bytes that differ from the ordinary hand-off: {wrong}")
         logger.info("%s=check: %d rows, 0 bytes differ from the ordinary hand-off", early_rows.SWITCH, rows)
 
-    def _fields(self, payload: Payload) -> tuple[TensorField, ...]:
+    def _fields(self, payload: Payload | ShortResidual) -> tuple[TensorField, ...]:
         return self.rounds.receive_schema[1:] if payload is Payload.MIRROR else self.rounds.receive_schema
 
     def take(self, schedule: SchedulerOutput) -> ChunkInput | early_rows.Announced:
@@ -341,15 +415,18 @@ class ChunkHandoff:
             return early_rows.Announced(early_rows.Arriving(step.rows, first, outputs, self.bulk_take.release, check))
         payload = self.incoming.payload
         fields = self._fields(payload)
+        shapes = _shapes(step, fields, payload)
         shards = [
-            torch.empty(torch.Size(f.shape(step)).numel() // self.tp.world_size, dtype=f.dtype, device=self.device)
-            for f in fields
+            torch.empty(
+                prod(shape) // self.tp.world_size, dtype=f.dtype, device=self.device
+            )
+            for f, shape in zip(fields, shapes, strict=True)
         ]
         self.bulk_take.start(shards)
         self.incoming, self.taken = Nothing(), step.ordinal
         result = {
-            f.name: self.tp.all_gather(shard, dim=0).reshape(f.shape(step))
-            for f, shard in zip(fields, shards, strict=True)
+            f.name: self.tp.all_gather(shard, dim=0).reshape(shape)
+            for f, shard, shape in zip(fields, shards, shapes, strict=True)
         }
         if payload is Payload.MIRROR:
             # As in v41_pp_handoff.py: only the shape of the residual the stage before skipped.

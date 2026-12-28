@@ -65,6 +65,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 import vllm.envs as envs
+from vllm.models.deepseek_v41 import last_rows
 
 KNOB = "VLLM_V41_PREFILL_SKIP_ROWS"
 # 20 window reaches of 128 rows (layers 21..39 plus the ring margin).
@@ -190,6 +191,10 @@ def session_record_ok(num_computed: int, num_prompt: int, rows: int) -> bool:
     since rows >= MIN_ROWS. Conservative: a request that never skipped but
     stopped early in a short prompt is also refused (a cache miss only).
     """
+    # A cut can leave holes right up to the last prompt step. Never
+    # publish a prefix into those rings after an abort or preemption.
+    if last_rows.enabled():
+        return num_computed >= num_prompt
     if rows <= 0:
         return True
     return num_computed >= num_prompt or num_computed >= num_prompt - rows + MIN_ROWS

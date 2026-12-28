@@ -86,6 +86,36 @@ def prompt_step(rows: int, end: int) -> Iterator[None]:
         _step = None
 
 
+class Lane:
+    """One of several chunks that take turns (VLLM_V41_READ_HALF). ``turn`` goes around each of its turns on this board;
+    a chunk of any length, for the boards do not wait for one another there."""
+
+    def __init__(self, rows: int, end: int) -> None:
+        if not MIN_ROWS <= rows <= end:
+            raise ValueError(f"{SWITCH}: {rows} rows ending at {end}")
+        _compare_arrived()
+        self._step = _Step(rows, end)
+
+    @contextmanager
+    def turn(self) -> Iterator[None]:
+        global _step
+        if _step is not None:
+            raise RuntimeError(f"{SWITCH}: a prompt step inside a prompt step")
+        _step = self._step
+        try:
+            yield
+        finally:
+            _step = None
+
+
+def keep_last(rows: int) -> None:
+    """A prompt suffix has the same exclusive end and fewer positions."""
+    if _step is not None:
+        if not 0 < rows < _step.rows:
+            raise RuntimeError(f"{SWITCH}: keeping {rows} rows of {_step.rows}")
+        _step.rows = rows
+
+
 def end_position(positions: torch.Tensor) -> int:
     """positions[-1] + 1; outside a prompt_step the host waits for it."""
     step = _step
