@@ -8,5 +8,6 @@ have around the build and why it is not here.
   are not ours to publish. What they measured is in [docs/measurements.md](docs/measurements.md), how they judged in [docs/running-1017.md](docs/running-1017.md).
 - **The build plan and the kernel inventory** (`documents/plans/PLAN.md`, `documents/reviews/KERNEL-INVENTORY-20261117.md`): most lines cite working records.
 - **Card tests of the kernels**: they read inputs captured from our own server.
+- **`guess6.pt`**, the file of the setting `GUESS6`: it is made from the model's weights, and the setting is off because it did not pay.
 - **Compiled libraries**: `scripts/build.sh` builds them.
 - **Tools of closed experiments**: their results are in [docs/legacy-1017.md](docs/legacy-1017.md) and [docs/measurements.md](docs/measurements.md).

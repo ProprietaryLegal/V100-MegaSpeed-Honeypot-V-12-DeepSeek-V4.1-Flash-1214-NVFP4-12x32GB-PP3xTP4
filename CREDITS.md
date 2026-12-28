@@ -124,6 +124,13 @@ PLI Labs' Volta architecture research and custom-kernel research, which this bui
 research hub [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research), with the author and
 licence of every file, including the third-party kernels and the pull request descriptions.
 
+## December 28 additions
+
+- **NVIDIA CUTLASS** ([NVIDIA/cutlass](https://github.com/NVIDIA/cutlass) v4.4.2, BSD-3-Clause): `kernels/v41cut` uses four of its multiply programs for this card as they are. The build fetches the headers; the licence is in
+  [LICENSES](LICENSES/BSD-3-Clause-cutlass.txt).
+- **vLLM** (Apache-2.0): the repaired reader of tool calls takes over ideas and cases from [#73873](https://github.com/vllm-project/vllm/pull/73873), [#77958](https://github.com/vllm-project/vllm/pull/77958),
+  [#71698](https://github.com/vllm-project/vllm/pull/71698) and [#52645](https://github.com/vllm-project/vllm/pull/52645); the header for a chat with only a system message follows [#77451](https://github.com/vllm-project/vllm/pull/77451).
+
 ## December 27 additions
 
 The grouped expert kernels in `v41act6`, `v41slimx` and `v41dk23_ops` derive from [dnv2003/v100-skinny](https://github.com/dnv2003/v100-skinny) through vLLM. Each directory carries its MIT notice. The optional second pass is off. The [0xMagnus](addons/think-twice/0xMagnus/LICENSE) and [sliderforthewin](addons/think-twice/sliderforthewin/LICENSE) notices accompany its support code. No add-on weights are bundled.

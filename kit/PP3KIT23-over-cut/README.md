@@ -1,10 +1,14 @@
 # PP3KIT23-over-cut
 
+## December 28, 2026
+
+The manifest has 324 entries: 207 Python files, 58 libraries with their checksums, and one data file. New are fifteen settings, seven libraries and the repaired reader of tool calls ([what they do](../../README.md#before-and-after-this-release)). Two entries, `guess6.pt` and its checksum, are not published: the file is made from the model's weights, and its setting, `GUESS6`, is off.
+
 ## December 27, 2026
 
-The current manifest has 277 entries, including 51 shared libraries. The [installer](../../scripts/install.sh) builds those and ten additional libraries from [the recipes](../../kernels/libraries.toml). It installs the complete [engine](../../engine/src) directly. The overlay is a reference for the changes, and the binary hashes identify the measured build. Use the installer for a new machine.
+The manifest of that day had 277 entries, including 51 shared libraries. The [installer](../../scripts/install.sh) builds those and ten additional libraries from [the recipes](../../kernels/libraries.toml). It installs the complete [engine](../../engine/src) directly. The overlay is a reference for the changes, and the binary hashes identify the measured build. Use the installer for a new machine.
 
-See [the kernel guide](../../LLM-README.md) for the switches. The alternate eviction policy, block sampling, extra pass and early answer remain off. The store does not isolate chats by salt.
+See [the kernel guide](../../LLM-README.md) for the switches. Block sampling, the extra pass and the early answer remain off; the eviction policy came on with December 28. The store does not isolate chats by salt.
 
 ## December 24 and earlier
 

@@ -8,6 +8,8 @@ documents read cold with short answers.
 not known, and the quality of its sampled answers is not established (both [below](#what-is-worse-and-what-is-not-settled)).
 The default build is on the [front page](../../README.md).
 
+**Since December 28 the default build reads a lone long prompt faster than the figures below** (128K at 14,577 tokens a second). The comparison on this page is of December 24. This option keeps the switches it had then and was not run again.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/prefill-dark.svg">
   <img alt="Reading and writing speed of one chat by prompt length: the prefill build against the default build" src="img/prefill-light.svg" width="880">

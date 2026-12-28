@@ -3,10 +3,25 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-28: long prompts are read up to 40 % faster
+
+Fifteen new settings and seven new kernel libraries (68 now). Against December 27, at the same power and clocks:
+
+- one chat reads a prompt of 128K tokens at 14,577 tokens/s (10,652 before): the answer begins after 9.0 seconds, not 12.3
+- one chat writes 3 to 6 % faster, 340 tokens/s of code and 191 of prose at 128K
+- a next turn of 1,024 tokens in a chat of 128K begins to answer after 0.40 seconds (0.45)
+
+The answers stay the same; every changed part was compared with the one it replaces before it was switched on. Every figure: [docs/speed-1214.md](docs/speed-1214.md). What each part does: [README](README.md#before-and-after-this-release).
+
+Repaired: tool calls with a slightly wrong tag were lost or cut, and calls that were cut off, only quoted, or not offered could be taken for real ones. A chat with only a system message now gets the header the model expects.
+
+`scripts/start.sh` checks that each of the new parts is at work. Chats saved by the server of December 27 are not taken up again, because a saved chat belongs to one set of settings; give the new server an empty `STORE_DIR`.
+
+Not included: `GUESS6`, a shorter way to the drafter's guesses. It needs a file made from the model's weights, made writing slower, and is off.
+
 ## 2026-12-28: new name
 
-This build is now the **V100 Mega Speed Honeypot V-12**; the number is the number of cards. It was called Volta 12X AmPLIfy. GitHub leads old links and old clones to the new address; the code, the settings and the model files are the same,
-and the model files keep their old name on Hugging Face.
+This build is now the **V100 Mega Speed Honeypot V-12**; the number is the number of cards. It was called Volta 12X AmPLIfy. GitHub and Hugging Face lead old links to the new address; the model files are the same.
 
 ## 2026-12-27: `scripts/install.sh --convert` works again
 

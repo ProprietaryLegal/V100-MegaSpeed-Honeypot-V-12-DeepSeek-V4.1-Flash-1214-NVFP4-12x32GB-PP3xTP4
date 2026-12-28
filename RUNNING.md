@@ -20,7 +20,7 @@ The installer runs the machine check again after the build. The individual steps
 |---|---|---|
 | `scripts/check.sh` | says what this machine has and what is missing: programs, driver, cards and their NVLink boards, memory and drive space. Use `--convert` to include the checkpoint | |
 | `scripts/toolchain.sh` | NVIDIA's compiler, CUDA 12.8, 12.6 and 12.4, from NVIDIA's archives into the build folder. No root | 1.9 GB download |
-| `scripts/build.sh` | the Python environment (every package by hash), the engine from [`engine/src`](engine/src), the 61 kernel libraries from [`kernels/`](kernels) | 6 GB download, 4 GB of memory for each of `JOBS` compilers, no card |
+| `scripts/build.sh` | the Python environment (every package by hash), the engine from [`engine/src`](engine/src), the 68 kernel libraries from [`kernels/`](kernels) | 6 GB download, 4 GB of memory for each of `JOBS` compilers, no card |
 | `scripts/model.sh` | the converted model from [our page on Hugging Face](https://huggingface.co/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4), every file checked against the sha256 of the file this build serves | 415 GB download |
 | `scripts/weights.sh`, only with `install.sh --convert` | the checkpoint, [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4) at `cfb4d6fa`, every file checked | 429 GB download |
 | `scripts/convert.sh`, only with `install.sh --convert` | builds the model from the checkpoint and checks the expert packs, dense weights and Engram tables | 415 GB, no card |
@@ -96,6 +96,6 @@ If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.
   To start over, delete `build/venv` for the Python packages, `build/engine` and `build/wheel` for the engine, `build/kernels` for the kernel libraries, and run `scripts/build.sh`.
 - "Hi" or "Hello" without a system prompt gets a broken answer about two times in three: that is the model, not your installation ([README, Limits](README.md#limits)). Test with a real question, or
   run `scripts/smoke.sh`.
-- Saved conversations belong to one set of switches. After a change in `config/engine.env` give the server another `STORE_DIR` or empty the old one.
+- Saved conversations belong to one set of switches. After a change in `config/engine.env`, and after an update that changes it (December 28 did), give the server another `STORE_DIR` or empty the old one.
 
 How the build of November was run, and how we tested a change before it served: [docs/running-1017.md](docs/running-1017.md).

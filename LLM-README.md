@@ -8,7 +8,7 @@ Jump to [Start here](#start-here), [Build one library](#build-one-library), [Byt
 A short switch name in an entry inherits the `VLLM_V41_` prefix unless the full name is shown.
 The compiler column gives the CUDA release for each recipe or the host compiler for CPU code.
 
-### The 61 libraries in kernels/libraries.toml
+### The 68 libraries in kernels/libraries.toml
 
 | Library | Source folder | Compiler | Entry file |
 |---|---|---|---|
@@ -73,6 +73,13 @@ The compiler column gives the CUDA release for each recipe or the host compiler 
 | [`v41unit6`](#v41unit6) | `kernels/v41late6/` | 12.4 | `settle.cu` |
 | [`v41unit6_evict`](#v41unit6_evict) | `kernels/v41late6/` | 12.4 | `settle.cu` |
 | [`v41unpack16`](#v41unpack16) | `kernels/v41unpack16/` | 12.4 | `unpack16.cu` |
+| [`v41_native_prompt`](#v41_native_prompt) | `kernels/v41_native_prompt/` | 12.8 | `native_prompt.cu` |
+| [`v41cut`](#v41cut) | `kernels/v41cut/` | 12.4 | `cut.cu` |
+| [`v41draft5`](#v41draft5) | `kernels/v41draft5/` | 12.4 | `round.cu` |
+| [`v41enter`](#v41enter) | `kernels/v41enter/` | 12.4 | `enter.cu` |
+| [`v41few`](#v41few) | `kernels/v41few/` | 12.4 | `few.cu` |
+| [`v41near6`](#v41near6) | `kernels/v41near6/` | 12.4 | `near6.cu` |
+| [`v41place`](#v41place) | `kernels/v41place/` | 12.4 | `place.cu` |
 
 ### Inside the engine wheel
 
@@ -342,6 +349,104 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 ## Library entries
 
+### v41_native_prompt
+
+**Source** `kernels/v41_native_prompt/native_prompt.cu` and [build recipe](kernels/v41_native_prompt/build.sh).
+
+**Switch** `NATIVE_PROMPT`. It needs `GROUP_PREFILL`, `EXPERT_W13_K64`, `EXPERT_W2_K80`, `EXPERT_PREFILL` and `EXPERT_PACKED576`.
+
+**Contract** One card's quarter of the routed experts for a prompt step of up to 4,096 rows, from the packed weights that are on the card already: gate and up together, then down. The products, their order and every FP16 rounding are those of the tiles it replaces.
+
+**Port** Compare whole expert passes with `v41tiles` and `v41pf20` at 64, 120, 300, 893, 1,536 and 4,092 rows, bit for bit; the shape changes at 1,536. It includes `kernels/v41slimx/fp4.cuh`.
+
+**Build** `one v41_native_prompt`
+
+**Record** One pass of 4,092 rows fell from 10.30 to 9.30 ms, one of 120 rows by 0.36 ms. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
+### v41cut
+
+**Source** `kernels/v41cut/cut.cu` and [build recipe](kernels/v41cut/build.sh).
+
+**Switch** `CUTLASS`. It needs the packed prompt matrices (`QKV_BLAS`, `WO_A_BLAS`, `JOINED_BLAS`).
+
+**Contract** Four FP16 multiply programs of NVIDIA CUTLASS v4.4.2, used as they are. Each adds a whole sum in the order of k in FP32 and rounds once, so all four give the bytes of the packed multiply. A table in `engine/src/vllm/models/deepseek_v41/cut_dense.py` picks one for each 64 rows.
+
+**Port** Compare with the packed multiply at every row count from 65 to 4,096, then time the four programs on your card and write a new table. A newer card has more programs in CUTLASS's own list. The build takes the headers that the engine's build has fetched; `build.sh` alone fetches them itself.
+
+**Build** `one v41cut`
+
+**Record** No figure of its own. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
+### v41draft5
+
+**Source** `kernels/v41draft5/round.cu` and [build recipe](kernels/v41draft5/build.sh).
+
+**Switch** `DRAFT5` and `TAIL6`. It needs `DRAFT_CHAIN` and `MAX_COUPLING`; `TAIL6` needs `DRAFT5` and `ACCEPT_SHARD`.
+
+**Contract** The drafter's round on four cards in one captured graph, from the last token to the five guesses: `attend.cu`, `open.cu`, `down.cu` and `settle.cu` are a layer, `round.cu` the bookkeeping, the drafter's keys (`TAIL6`) and its first row. `guess.cu` belongs to `GUESS6`, which stays off: it needs a file made from the model's weights that is not in this repository, and it cost 1.7 % more rounds. The router, first row and shared expert keep their bytes; attention and settling round differently, with an error no larger than before. Only guesses can move; the target checks each of them.
+
+**Port** Count how many guesses the target keeps over a few thousand places, not only the bytes. All blocks of the waiting launches must be on the card at once. `build.sh OUT cpu` builds the same text for the processor, to test its waits.
+
+**Build** `one v41draft5`
+
+**Record** The round before the target fell from 661 to 552 us with `DRAFT5`, and the part `TAIL6` replaces from 220 to 36 us. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
+### v41enter
+
+**Source** `kernels/v41enter/enter.cu` and [build recipe](kernels/v41enter/build.sh).
+
+**Switch** `PP_INPUT_FIRST`. It needs `PP_LEAN_HANDOFF`, `PP_HOP6` and `PUSH_HC6`.
+
+**Contract** The hand-off of six rows between the second and the last board in two pieces: first what the next attention needs, then the rest of the residual. A gate is one block, copies only copy.
+
+**Port** Check every word on the receiving cards, and that no copy waits beside a kernel of the layer. With direct links between all your cards the ordinary hand-off may be as good: at our first hand-off it was.
+
+**Build** `one v41enter`
+
+**Record** A round is 57 to 70 us shorter at the second hand-off. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
+### v41few
+
+**Source** `kernels/v41few/few.cu` and [build recipe](kernels/v41few/build.sh).
+
+**Switch** `FEW_ROWS`. It needs no other.
+
+**Contract** A dense FP16 multiply for 65 to 256 rows in small tiles, so that all units have work. One chain a sum in the order of k, as in the programs it replaces: the same bits.
+
+**Port** Compare at 65, 128, 220 and 256 rows for each matrix, and find your own upper end: at 320 rows it was slower here.
+
+**Build** `one v41few`
+
+**Record** 0.16 to 0.22 ms a layer at 128 to 256 rows. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
+### v41near6
+
+**Source** `kernels/v41near6/near6.cu` and [build recipe](kernels/v41near6/build.sh).
+
+**Switch** `NEAR6`. It needs `ATTN_PREP_DECODE`, `ATTN_POST_DECODE` and `STEP_ROPE`.
+
+**Contract** The attention of layers 0 and 1, which see a window of 128 keys, for the six rows of a round in one launch in place of seven. A block makes all it needs, so nothing in it waits.
+
+**Port** Compare the quantized output bit for bit, also where the window crosses a page. The values are summed outside the tensor cores on purpose: there the last bit differs.
+
+**Build** `one v41near6`
+
+**Record** A round is 24 us shorter. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
+### v41place
+
+**Source** `kernels/v41place/place.cu` and [build recipe](kernels/v41place/build.sh).
+
+**Switch** `INDEX_PLACE`. It needs `INDEX_PUSH`, `INDEX_LONG` and `INDEX_FUSE=ilp4`.
+
+**Contract** The index search of a prompt step on four cards. Each card scores a quarter of the chat's keys with all 32 heads, instead of all keys with its own eight, adds the four partial scores in the order of the old four-card sum and sends the finished score to the card that picks the 512.
+
+**Port** Compare all four score tables and the chosen places at several lengths up to 524,288 keys. NCCL's order of adding changes with the size of a sum; the kernel follows it. Measure where it wins on your links: `v41_index_place.py` holds the lengths where it did here.
+
+**Build** `one v41place`
+
+**Record** An index layer gains 0.4 to 1.7 ms at 90,000 keys and 5.8 to 17.9 ms at 400,000. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+
 ### v41act6
 
 **Source** `kernels/v41act6/act6.cu` and [build recipe](kernels/v41act6/build.sh).
@@ -362,7 +467,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Switch** `ACT6 + EVICT6`.
 
-**Contract** Apply limited SwiGLU and the routed expert down projection together. Round activations to FP16 before multiplying. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+**Contract** Apply limited SwiGLU and the routed expert down projection together. Round activations to FP16 before multiplying. This variant reads its weights so that they leave the second-level cache first and the kernels' programs stay in it. The results are the same bytes. On since December 28.
 
 **Port** Compare with separate activation and slim down, including experts with no rows and six rows.
 
@@ -418,7 +523,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Switch** `EVICT6`.
 
-**Contract** Use evict-first reads in the draft extension. Keep Torch registration separate from the ordinary build. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+**Contract** Use evict-first reads in the draft extension. Keep Torch registration separate from the ordinary build. This variant reads its weights so that they leave the second-level cache first and the kernels' programs stay in it. The results are the same bytes. On since December 28.
 
 **Port** Compare all five draft picks and the target checks in separate processes.
 
@@ -432,7 +537,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Switch** `DOWN_Q5`.
 
-**Contract** Multiply six shared expert rows of width 576 into 5120 outputs directly from Q5 codes. Disabled. The timing experiment was inconclusive.
+**Contract** Multiply six shared expert rows of width 576 into 5120 outputs directly from Q5 codes. On since December 28, together with `EVICT6`.
 
 **Port** Compare against cuBLAS on unpacked weights, including cancelling terms and final FP16 rounding.
 
@@ -488,7 +593,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Switch** `LATE6 + EVICT6`.
 
-**Contract** Finish the four-card reduction while deferring coefficients to the next launch. UNIT6 selects the alternate router in this build. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+**Contract** Finish the four-card reduction while deferring coefficients to the next launch. UNIT6 selects the alternate router in this build. This variant reads its weights so that they leave the second-level cache first and the kernels' programs stay in it. The results are the same bytes. On since December 28.
 
 **Port** Check the reduced row and next layer input against computing coefficients immediately.
 
@@ -600,7 +705,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Switch** `EVICT6`.
 
-**Contract** Use evict-first reads in the grouped routed expert projection. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+**Contract** Use evict-first reads in the grouped routed expert projection. This variant reads its weights so that they leave the second-level cache first and the kernels' programs stay in it. The results are the same bytes. On since December 28.
 
 **Port** Compare outputs with ordinary slimx using identical packed panels and routes.
 
@@ -670,7 +775,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Switch** `UNIT6 + EVICT6`.
 
-**Contract** Build the late path with the router in v41unit6/choose6.cu and attention in v41turn6/turn6.cu. A block handles one unit before selection. This variant changes cache retention for weight reads. It is disabled. Quality is unestablished.
+**Contract** Build the late path with the router in v41unit6/choose6.cu and attention in v41turn6/turn6.cu. A block handles one unit before selection. This variant reads its weights so that they leave the second-level cache first and the kernels' programs stay in it. The results are the same bytes. On since December 28.
 
 **Port** Check all 384 scores, selected experts and next attention inputs against the ordinary late path.
 
