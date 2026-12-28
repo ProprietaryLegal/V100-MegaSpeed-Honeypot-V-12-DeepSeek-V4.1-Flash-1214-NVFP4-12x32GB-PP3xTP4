@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # start.sh [--five-stages]: start the server in the background and wait until it answers. Stop it with scripts/stop.sh.
-# --five-stages: the experimental layout of options/prefill-five-stages, which reads faster and writes slower.
+# --five-stages: the experimental layout of options/prefill-five-stages. It writes slower, and it no longer reads one long prompt faster than the default.
 source "$(dirname "$0")/common.sh"
 option=$ROOT/options/prefill-five-stages template=$ROOT/config/serve.yaml.in
 case "${1:-}" in '') five= ;; --five-stages) five=1 template=$option/serve.yaml.in ;; *) die "unknown word $1; the only one is --five-stages" ;; esac

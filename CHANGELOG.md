@@ -11,11 +11,11 @@ Fifteen new settings and seven new kernel libraries (68 now). Against December 2
 - one chat writes 3 to 6 % faster, 340 tokens/s of code and 191 of prose at 128K
 - a next turn of 1,024 tokens in a chat of 128K begins to answer after 0.40 seconds (0.45)
 
-The answers stay the same; every changed part was compared with the one it replaces before it was switched on. Every figure: [docs/speed-1214.md](docs/speed-1214.md). What each part does: [README](README.md#before-and-after-this-release).
+At temperature 0 the answers stay the same (when words are drawn, another guess of the drafter can change which answer comes); every changed part was compared with the one it replaces before it was switched on. Every figure: [docs/speed-1214.md](docs/speed-1214.md). What each part does: [README](README.md#before-and-after-this-release).
 
 Repaired: tool calls with a slightly wrong tag were lost or cut, and calls that were cut off, only quoted, or not offered could be taken for real ones. A chat with only a system message now gets the header the model expects.
 
-`scripts/start.sh` checks that each of the new parts is at work. Chats saved by the server of December 27 are not taken up again, because a saved chat belongs to one set of settings; give the new server an empty `STORE_DIR`.
+`scripts/start.sh` checks that twelve of the fifteen new parts are switched on; the other three report at their first use. Chats saved by the server of December 27 are not taken up again, because a saved chat belongs to one set of settings; give the new server an empty `STORE_DIR`.
 
 Not included: `GUESS6`, a shorter way to the drafter's guesses. Its file, `guess6.pt`, is not part of this repository; the setting made writing slower and is off.
 
@@ -31,7 +31,7 @@ The conversion read 6 MB of names, shapes and tables from a model page whose pub
 
 Added 25 CUDA library recipes, including optional variants, and 35 settings for prompt reading, writing and returning to chats. The stop script now checks worker manifests and the executor receipt. The saved-chat store ignores cache salt. Keep separate store directories for separate users who require isolation.
 
-The [48-case benchmark](docs/speed-1214.md) reports three runs per case. At 128K a single request wrote 329.8 tokens/s for code and 181.9 for prose. Four simultaneous requests lost throughput. Four cards ran at 200 W and eight at 185 W, compared with 185 W throughout on December 24.
+The 48-case benchmark of that day (its figures are replaced by those of December 28) had three runs per case. At 128K a single request wrote 329.8 tokens/s for code and 181.9 for prose. Four simultaneous requests lost throughput. Four cards ran at 200 W and eight at 185 W, compared with 185 W throughout on December 24.
 
 ## 2026-12-26: the model can be downloaded ready
 

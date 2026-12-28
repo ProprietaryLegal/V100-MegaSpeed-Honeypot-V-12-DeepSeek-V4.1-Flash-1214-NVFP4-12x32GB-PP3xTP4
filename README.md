@@ -46,7 +46,7 @@ Weights: [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/Lib
 A prompt of 128K tokens is read at **14,577 tokens/s**: the answer begins after 9.0 seconds. One chat of that length then writes **340 tokens/s of code or 191 of prose**; three together write 752 and 437. Four write less than three. A next turn with 1,024 new tokens begins to answer after **0.40 seconds**. [Every case](docs/speed-1214.md).
 
 <!-- speed:begin -->
-Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. Medians of two runs, or of three where two lay more than 3 % apart.
+Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. One to four chats up to 128K ran three times, the other eight cases twice; the figures are medians.
 
 **One request** (writing is the request's own output rate after its first token; reading is the prompt over the time to the first token):
 
@@ -75,7 +75,7 @@ Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026
   <img alt="Writing and reading speed of one request by prompt length, code and prose" src="docs/img/speed-1214-light.svg" width="880">
 </picture>
 
-[All 48 cases and their ranges](docs/speed-1214.md) come from one start of the server on its serving port. Each case ran twice, and a third time where two runs lay more than 3 % apart (40 of the 48); no case began with a card above 68 °C. We give a sum only where all chats wrote together for at least a second in every run. For charts alone, use `python3 docs/img/make_charts.py --1214 BENCH.jsonl --no-repo --svg-dir DIR`. See [the table generator](tools/speed_tables.py) for comparison and follow-up inputs. Without `--no-repo` it replaces the tables, including the file containing the ranges.
+[All 48 cases and their ranges](docs/speed-1214.md) come from one start of the server on its serving port. One to four chats up to 128K ran three times, the other eight cases twice; the figures are medians. No case began with a card above 68 °C. We give a sum only where all chats wrote together for at least a second in every run. For charts alone, use `python3 docs/img/make_charts.py --1214 BENCH.jsonl --no-repo --svg-dir DIR`. See [the table generator](tools/speed_tables.py) for comparison and follow-up inputs. Without `--no-repo` it replaces the tables, including the file containing the ranges.
 
 At eight chats of 1K tokens the server writes 457 tokens/s of code and 251 of prose, less than three chats do together. With eight chats of 8K or 32K code, some answers end before all eight have begun.
 

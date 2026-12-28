@@ -445,7 +445,7 @@ Preserve the licence texts in the source tree and any redistributed binary.
 
 **Build** `one v41place`
 
-**Record** An index layer gains 0.4 to 1.7 ms at 90,000 keys and 5.8 to 17.9 ms at 400,000. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
+**Record** An index layer gains 0.4 to 1.1 ms at 90,000 keys and 5.8 to 17.9 ms at 400,000. Measured on V100s on December 28, 2026, the part by itself; the whole server is in the [measurements](docs/speed-1214.md).
 
 ### v41act6
 

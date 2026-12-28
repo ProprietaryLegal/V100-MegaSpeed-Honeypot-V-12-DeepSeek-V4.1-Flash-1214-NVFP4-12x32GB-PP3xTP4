@@ -27,7 +27,7 @@ field is ignored. A cell missing from the file is left out; a duplicated cell st
 import argparse, html, json, pathlib, re, sys
 
 # The one line to change when the bench conditions change:
-CONDITIONS = 'DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. Medians of two runs, or of three where two lay more than 3 % apart'
+CONDITIONS = 'DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. One to four chats up to 128K ran three times, the other eight cases twice; the figures are medians'
 
 KINDS = ("code", "prose")            # shown in this order; other kinds in the file are ignored
 ROOT = pathlib.Path(__file__).resolve().parents[1]

@@ -2,7 +2,7 @@
 
 Written by `tools/speed_tables.py` from the bench file; do not edit by hand.
 
-Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. Medians of two runs, or of three where two lay more than 3 % apart.
+Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, cold prompts, 1,024 output tokens. One to four chats up to 128K ran three times, the other eight cases twice; the figures are medians.
 
 Columns: *writing* is a request's own output tokens over the time from its first to its last token; *sum* adds those rates over the requests of a cell; *reading* is all prompt tokens of the cell over the time to the last first token; *first tokens* run from the first request's to the last request's; *in turn*: the requests of this cell were read one after another and never all wrote at the same time, so it has no sum.
 
@@ -89,7 +89,7 @@ Columns: *writing* is a request's own output tokens over the time from its first
 
 ## Observed ranges across the runs
 
-Each row covers one prompt type, length and request count, over two runs, or three where the first two lay more than 3 % apart. First-token times include every request. A sum requires at least one second of shared writing in every run.
+Each row covers one prompt type, length and request count. One to four chats up to 128K ran three times, the other eight cases twice. First-token times include every request. A sum requires at least one second of shared writing in every run.
 
 |Text|Tokens|Requests|Runs|Reading tok/s|Writing sum tok/s|First token (s)|
 |---|---:|---:|---:|---:|---:|---:|
