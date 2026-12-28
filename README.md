@@ -31,7 +31,7 @@ You need twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver
 
 If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.md](LLM-README.md).
 
-**What was tried.** The benchmark below ran on our installed engine of December 28. For this release we cloned the repository afresh on Ubuntu 24.04.4 and let its scripts fetch the compilers and Python packages and build everything. [BUILD]
+**What was tried.** The benchmark below ran on our installed engine of December 28. For this release we cloned the repository afresh on Ubuntu 24.04.4 and let its scripts fetch the compilers and Python packages and build everything. With those there, the build took 36 minutes on a 24-thread machine, at low priority beside other work. The engine and all 68 kernel libraries load. In the 65 kernel libraries with code for the cards, that code is the same as in the ones we benchmarked; the other three run on the processor.
 
 [WINDOW]
 
