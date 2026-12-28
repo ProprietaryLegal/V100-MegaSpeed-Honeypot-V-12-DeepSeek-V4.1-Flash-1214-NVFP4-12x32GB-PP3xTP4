@@ -60,6 +60,12 @@ fetch() {  # one line of a download list: repository, revision, path there, name
   [ "$(sha256sum < "$file" | cut -d' ' -f1)" = "$6" ] || { mv "$file" "$file.bad"; echo "$4 is not the published file; it is now $file.bad. Delete it and start again" >&2; return 1; }
   touch "$file.ok"; echo "checked  $4"
 }
+lacking() {  # the first file of the converted model that MODEL_DIR does not hold in its full size, nothing when all are there
+  local name bytes
+  while read -r _ _ _ name bytes _; do
+    [ "$(stat -Lc %s "$MODEL_DIR/$name" 2> /dev/null)" = "$bytes" ] || { echo "$name"; return; }
+  done < <(grep -v '^#' "$ROOT/config/model.txt")
+}
 fetch_list() {  # fetch_list LIST FOLDER WHAT: every file of the list into the folder, four at once; goes on where it was
   local list left; list=$(grep -v '^#' "$1"); mkdir -p "$2"
   exec 9> "$2/.lock"; flock -n 9 || die "another download is at work in $2"

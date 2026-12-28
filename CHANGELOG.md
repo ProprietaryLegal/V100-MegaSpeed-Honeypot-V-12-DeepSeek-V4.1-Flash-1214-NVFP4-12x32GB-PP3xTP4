@@ -13,7 +13,7 @@ Fifteen new settings and seven new kernel libraries (68 now). Against December 2
 
 At temperature 0 the answers stay the same (when words are drawn, another guess of the drafter can change which answer comes); every changed part was compared with the one it replaces before it was switched on. Every figure: [docs/speed-1214.md](docs/speed-1214.md). What each part does: [README](README.md#before-and-after-this-release).
 
-Repaired: tool calls with a slightly wrong tag were lost or cut, and calls that were cut off, only quoted, or not offered could be taken for real ones. A chat with only a system message now gets the header the model expects.
+Repaired: tool calls with a slightly wrong tag were lost or cut, and calls that were cut off, only quoted, or not offered could be taken for real ones. A chat with only a system message now gets the header the model expects. When a file of the model is gone, `scripts/start.sh` names it and `scripts/model.sh` fetches it again; before, `model.sh` still called the model ready.
 
 `scripts/start.sh` checks that twelve of the fifteen new parts are switched on; the other three report at their first use. Chats saved by the server of December 27 are not taken up again, because a saved chat belongs to one set of settings; give the new server an empty `STORE_DIR`.
 
