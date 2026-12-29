@@ -13,6 +13,8 @@ DeepSeek-V4.1-Flash-1214 is served on twelve cards by the [V100 Megaspeed Honeyp
 
 Every figure and its conditions: [docs/deepseek-bench.md](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md) of the engine. It does not store finished DeepSeek chats in memory or on disk yet.
 
+Public test sets on that engine the same day: HumanEval 98.2 %, HumanEval+ 93.3 %, MBPP 97.6 %, MBPP+ 83.3 %, GSM8K 96.2 %, MATH-500 97.0 % ([README](README.md#quality)).
+
 The package on 1Cat-vLLM is unchanged and stays in this repository.
 
 ## 2026-12-28: long prompts are read up to 40 % faster

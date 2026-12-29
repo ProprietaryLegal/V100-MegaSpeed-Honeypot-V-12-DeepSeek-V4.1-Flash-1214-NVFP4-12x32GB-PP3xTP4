@@ -12,8 +12,8 @@ because the settings differ.
 - The model: DeepSeek-V4.1-Flash-1017, every routed expert in NVIDIA's NVFP4 pack, the non-expert tensors from the
   ISTA-DASLab GSQ-RCO GGUF, on twelve V100-SXM2 32 GB cards as PP3 x TP4 (the build this repository describes).
 - The serving set: kit `PP3KIT9X-over-cut` (the fourth release's `PP3KIT9S-over-cut` plus the packed experts, the lean
-  hand-off and the prompt store, measured in window x2 on the evening of 2026-11-19; kit 9X and window x2's record are not
-  yet in this repository and follow in the next release), four slots, 524,288 context, the DSpark drafter on.
+  hand-off and the prompt store, measured in window x2 on the evening of 2026-11-19; kit 9X is in [`kit/`](../kit), without the prompt store's
+  modules; window x2 is in [history.md](history.md)), four slots, 524,288 context, the DSpark drafter on.
 - Thinking on (the server's default), temperature 0, the model's own end of turn as the stop.
 - No server setting changed for the runs; they were ordinary traffic on the serving port, at most three requests at
   once so one slot stayed free for other users.

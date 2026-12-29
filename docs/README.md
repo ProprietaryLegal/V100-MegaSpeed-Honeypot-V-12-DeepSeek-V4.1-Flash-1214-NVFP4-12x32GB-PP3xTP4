@@ -13,6 +13,7 @@
 | [measurements.md](measurements.md) | the parts of the eighth release measured alone, then every measured figure with its window, power limit and conditions; predictions against results; the README's narrative of the fourth release (what worked, what did not, what was in progress), moved here unchanged |
 | [measurements-2026-11-19-morning.md](measurements-2026-11-19-morning.md) | the bench and prefix-sharing measure of the morning of 2026-11-19 on the ten-line set (kit 9S before the split count), moved from the measurements page unchanged |
 | [measurements-2026-11-18.md](measurements-2026-11-18.md) | the bench and prefix-sharing measure of 2026-11-18 on the set before that (kit 9N), moved from the measurements page unchanged |
+| [benchmarks.md](benchmarks.md) | the community benchmark sets on the 1017 build, November 2026. Those of 1214 on our own engine: [Quality](../README.md#quality) |
 | [history.md](history.md) | the windows from w1 to p1 in order, with what failed and why |
 | [upstream-contributions.md](upstream-contributions.md) | the upstream pull requests of PLI Labs that this build rests on |
 | [../CHANGELOG.md](../CHANGELOG.md) | what changed, by date |

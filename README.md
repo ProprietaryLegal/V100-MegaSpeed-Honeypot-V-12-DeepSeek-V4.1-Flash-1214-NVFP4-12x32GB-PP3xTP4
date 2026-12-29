@@ -45,11 +45,21 @@ Conditions: twelve V100-SXM2 32 GB, 29 December 2026, over HTTP. Eight cards at 
 | 3 | 916 | 561 | 15,214 | 25.8 s |
 | 4 | 914 | 561 | 15,201 | 34.5 s |
 
+## Quality
+
+Public test sets on our own engine, December 29, 2026: the twelve cards, thinking on, temperature 0, eight questions at a time.
+
+| HumanEval | HumanEval+ | MBPP | MBPP+ | GSM8K | MATH-500 |
+|---:|---:|---:|---:|---:|---:|
+| 98.2 % | 93.3 % | 97.6 % | 83.3 % | 96.2 % | 97.0 % |
+
+GSM8K is all 1,319 questions, 8-shot, strict match. [How they were run](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md#public-test-sets).
+
 ## Limits of the engine
 
-- No public test set for answer quality has been run on it yet. On one short prompt we checked all forty layers against DeepSeek's own code.
+- For the quality of its answers we have the test sets above and nothing more. On one short prompt we checked all forty layers against DeepSeek's own code.
 - It keeps chats on the cards only. It has no store for finished DeepSeek chats in memory or on disk.
-- As started by the script it takes eight chats of up to 270,336 tokens. We have measured up to 256K.
+- As started by the script it takes eight chats of up to 270,336 tokens. We have measured its speed up to 256K. Started with `LONGEST=524288` it read one chat of 478,156 tokens in 33.3 seconds and found all five lines hidden in it; the next turn began after 0.13 seconds.
 - Expect broken answers to a bare "Hi" without a system prompt. That is a fault of the 1214 weights ([below](#limits)).
 
 ## The package on 1Cat-vLLM
@@ -76,7 +86,7 @@ The [converted model](https://huggingface.co/ProprietaryLegal/V100-MegaSpeed-Hon
 For the model alone, run `scripts/model.sh`. To convert the original checkpoint yourself, use `scripts/install.sh --convert`.
 
 You need twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver from 550 to 580, twelve processor cores,
-152 GiB of memory and about 450 GB of drive space, plus room for saved conversations ([what it needs](#what-it-needs)).
+152 GiB of memory and about 450 GB on an SSD, best an NVMe, plus room for saved conversations ([what it needs](#what-it-needs)).
 [RUNNING.md](RUNNING.md) covers each step, settings and troubleshooting.
 
 If a kernel fails to build, gives wrong answers or runs slowly, see [LLM-README.md](LLM-README.md).
@@ -212,7 +222,7 @@ The [five-stage option](options/prefill-five-stages/README.md) keeps the switche
   cards behind two different PCIe root ports lost about 1 % of the words with no error; `NCCL_P2P_LEVEL=PXB` keeps direct
   copies inside a switch and sends the other hand-off through host memory. `scripts/check.sh` compares full messages between the cards of your machine. The rank order inside a board is part of the arithmetic (large sums are added in FP16
   by rank): `scripts/cards.py` keeps it fixed.
-- An NVIDIA driver from 550 to 580 (580 is the last series for the V100), twelve processor cores, 152 GiB of memory, and drive space: 30 GB for the build,
+- An NVIDIA driver from 550 to 580 (580 is the last series for the V100), twelve processor cores, 152 GiB of memory, and an SSD, best an NVMe: 30 GB for the build,
   415 GB for the model and up to 430 GB for saved conversations. Allow another 432 GB for the 429 GB checkpoint if you use `--convert`. The compiler (CUDA 12.8, 12.6 and 12.4) and Python packages come with the scripts.
 - Volta has FP16 tensor cores only: every 4-bit format is decoded in software, including the MXFP4 layout used here.
 
@@ -243,7 +253,7 @@ The [five-stage option](options/prefill-five-stages/README.md) keeps the switche
 
 ### Quality, as tested on 1214
 
-The previous 1214 checks reproduced seven long reference answers and verified the conversation store and prefix cache. On December 28 the seven long reference answers and all ten answers of the follow-up test came out as before, and so did 55 more answers together with the twenty likeliest words and their probabilities at 638 places. No benchmark set for answer quality has been run on 1214; the published scores below are of the 1017 build.
+The previous 1214 checks reproduced seven long reference answers and verified the conversation store and prefix cache. On December 28 the seven long reference answers and all ten answers of the follow-up test came out as before, and so did 55 more answers together with the twenty likeliest words and their probabilities at 638 places. No benchmark set for answer quality has been run on this package with 1214. The scores of 1214 on our own engine are [above](#quality); the scores at the end of this page are of the 1017 build.
 
 ### Limits
 
@@ -266,10 +276,11 @@ The saved-chat store ignores `cache_salt`. Use separate server processes and sto
 
 ## Related builds and research
 
+Earlier builds, for DeepSeek's October model (1017) and superseded:
 [Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4) ·
 [Volta Full NVFP4](https://github.com/ProprietaryLegal/Volta-Full-NVFP4-DeepSeek-V4.1-Flash-8xV100) ·
-[Volta sPLIt](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/tree/volta-split-1017) ·
-[volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research)
+[Volta sPLIt](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/tree/volta-split-1017).
+Research: [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research)
 
 ## Work with PLI Labs
 
@@ -290,5 +301,5 @@ project. Every source: [CREDITS.md](CREDITS.md).
 Until 2026-12-16 this build served DeepSeek-V4.1-Flash-1017 (NVIDIA's NVFP4 experts with the ISTA-DASLab GGUF, four
 slots, 175 W; kit 11 at the end). It measured 135 to 138 tok/s for one request on fresh text and 324 to 329 tok/s summed
 over four, read cold prompts of 60K to 426K tokens at 4,300 to 4,760 tok/s, and scored 92.7 on HumanEval+, 97.0 on
-MATH-500 and 86.4 on MMLU-Pro (community sets, run on 1017 only). Its full page, release history, measurements and
+MATH-500 and 86.4 on MMLU-Pro (community sets, run on 1017). Its full page, release history, measurements and
 benchmarks are in [docs/legacy-1017.md](docs/legacy-1017.md).
