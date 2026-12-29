@@ -3,6 +3,18 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-29: the build runs on our own engine
+
+DeepSeek-V4.1-Flash-1214 is served on twelve cards by the [V100 Megaspeed Honeypot engine](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine), one program in Rust with CUDA kernels, and no Python while it serves.
+
+- one chat reads a prompt of 128K tokens at 15,239 tokens/s: the answer begins after 8.6 seconds
+- one chat writes 360 tokens/s of code and 213 of prose at 128K, three together 916 and 561
+- a next turn of 1,024 tokens in a chat of 128K begins to answer after 0.35 seconds
+
+Every figure and its conditions: [docs/deepseek-bench.md](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md) of the engine. It does not store finished DeepSeek chats in memory or on disk yet.
+
+The package on 1Cat-vLLM is unchanged and stays in this repository.
+
 ## 2026-12-28: long prompts are read up to 40 % faster
 
 Fifteen new settings and seven new kernel libraries (68 now). Against December 27, at the same power and clocks:

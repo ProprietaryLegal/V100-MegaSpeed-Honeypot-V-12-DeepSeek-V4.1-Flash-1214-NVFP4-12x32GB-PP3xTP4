@@ -1,17 +1,67 @@
-# V100 Megaspeed Honeypot V-12: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts from the NVFP4 pack (PP3 x TP4)
+# V100 Megaspeed Honeypot V-12: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts in 4 bits on the cards (PP3 x TP4)
 
-![V100 Megaspeed Honeypot V-12, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 14,577 tokens a second, writes 340 on code in one chat and 752 in three, and begins to answer a next turn after 0.40 seconds](docs/img/banner.png)
+![V100 Megaspeed Honeypot V-12, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 15,239 tokens a second, writes 360 on code in one chat and 916 in three, and begins to answer a next turn after 0.35 seconds](docs/img/banner.png)
 
 Built by **Nick Mermiges, Esq.**, founder of [PLI Labs](https://proprietarylegal.ai/labs.html) · [proprietarylegal.ai](https://proprietarylegal.ai)
 
 The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-4-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-4x32GB-TP4), [V-8](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4), V-12. Until December 28, 2026 this build was called **Volta 12X AmPLIfy**. Old links lead here, on Hugging Face too.
+
+**Since December 29, 2026 this build runs on our own engine**, the [V100 Megaspeed Honeypot engine](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine): one program in Rust with CUDA kernels for the V100, and no Python while it serves. It runs DeepSeek-V4.1-Flash-1214 on three boards of four cards, with all 15,360 routed experts in card memory as DeepSeek published them, DeepSeek's own drafter, and the OpenAI and Anthropic APIs. Attention and the shared experts are rounded to 8 and 5 bits. The [earlier version](#the-package-on-1cat-vllm), on 1CatAI's engine, stays below with its own figures.
+
+## Run it
+
+```sh
+git clone https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine.git honeypot
+cd honeypot
+scripts/deepseek.sh 0 1 2 3 4 5 6 7 8 9 10 11      # the cards as nvidia-smi counts them, each four in a row on one NVLink board
+```
+
+The script builds the engine, fetches DeepSeek's weights (510 GB), checks every file, packs them for the cards and starts the server on 127.0.0.1:8000. It needs twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver from 570 to 580, the CUDA 12.8 toolkit, g++ 13, Rust with `rustup`, Python 3.9 or later for the packing, 256 GB of RAM with `ulimit -l unlimited`, and 1.1 TB of drive space. Port, number of chats and their length are [settings at the top of the script](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/scripts/deepseek.sh).
+
+**What was tried.** On December 29 we cloned the engine afresh, built it and started it with this script on our twelve cards. It answered over both APIs, held a Claude Code session, stopped cleanly, and no card reported an error. The 510 GB download and the full packing have not been tried with this script yet: the packed files were there already.
+
+## Speed
+
+A prompt of 128K tokens is read at **15,239 tokens/s**: the answer begins after 8.6 seconds. One chat of that length then writes **360 tokens/s of code or 213 of prose**; three together write 916 and 561. A next turn with 1,024 new tokens begins to answer after **0.35 seconds**. [Every figure](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md).
+
+Conditions: twelve V100-SXM2 32 GB, 29 December 2026, over HTTP. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, prompts the server has never seen, 1,024 output tokens. Each figure is the middle of two runs, the next turn of eight.
+
+**One chat:**
+
+| Prompt | Reads, tok/s | Writes code, tok/s | Writes prose, tok/s | First word after |
+|---|---:|---:|---:|---:|
+| 1K | 3,704 | 428 | 198 | 0.28 s |
+| 8K | 8,649 | 446 | 216 | 0.95 s |
+| 32K | 12,963 | 405 | 217 | 2.53 s |
+| 64K | 14,502 | 418 | 207 | 4.52 s |
+| 128K | 15,239 | 360 | 213 | 8.60 s |
+| 256K | 15,227 | 387 | 208 | 17.2 s |
+
+**Several chats at once, 128K tokens each:**
+
+| Chats | Code, together, tok/s | Prose, together, tok/s | Reads, tok/s | Last first word |
+|---|---:|---:|---:|---:|
+| 2 | 692 | 429 | 15,196 | 17.2 s |
+| 3 | 916 | 561 | 15,214 | 25.8 s |
+| 4 | 914 | 561 | 15,201 | 34.5 s |
+
+## Limits of the engine
+
+- No public test set for answer quality has been run on it yet. On one short prompt we checked all forty layers against DeepSeek's own code.
+- It keeps chats on the cards only. It has no store for finished DeepSeek chats in memory or on disk.
+- As started by the script it takes eight chats of up to 270,336 tokens. We have measured up to 256K.
+- Expect broken answers to a bare "Hi" without a system prompt. That is a fault of the 1214 weights ([below](#limits)).
+
+## The package on 1Cat-vLLM
+
+This is the build as we released it on December 28, 2026, on 1CatAI's engine. This section describes that package, its settings and its own measurements.
 
 DeepSeek-V4.1-Flash-1214 served from twelve Tesla V100 cards: three pipeline stages of four tensor-parallel cards, all
 15,360 routed experts in card memory (MXFP4 with the exact values of the NVFP4 source), eight slots for chats of up to 524,288 tokens, DSpark speculative decoding, and
 vLLM's OpenAI and Anthropic APIs. The engine is PLI Labs' copy of [1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM), the
 SM70 fork of vLLM; its whole source with every change of this build is in [`engine/src`](engine/src), the kernels are in [`kernels/`](kernels).
 
-## Run it
+### Run the package
 
 ```sh
 sudo apt-get update && sudo apt-get install -y git          # Ubuntu 24.04
@@ -41,7 +91,7 @@ Weights: [LibertAIDAI/DeepSeek-V4.1-Flash-1214-NVFP4](https://huggingface.co/Lib
 @ `cfb4d6fa`, made from [deepseek-ai/DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
 @ `8108c1f4` (MIT). The experts, dense weights, Engram table and drafter are converted from that pack by [`convert/`](convert).
 
-## Speed
+### Speed of the package
 
 A prompt of 128K tokens is read at **14,577 tokens/s**: the answer begins after 9.0 seconds. One chat of that length then writes **340 tokens/s of code or 191 of prose**; three together write 752 and 437. Four write less than three. A next turn with 1,024 new tokens begins to answer after **0.40 seconds**. [Every case](docs/speed-1214.md).
 
@@ -79,7 +129,7 @@ Conditions: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB, 28 December 2026
 
 At eight chats of 1K tokens the server writes 457 tokens/s of code and 251 of prose, less than three chats do together. With eight chats of 8K or 32K code, some answers end before all eight have begun.
 
-## Before and after this release
+### Before and after this release
 
 December 27 against December 28, with the same power limits and clocks on both days, so the difference is the software's alone.
 
@@ -136,7 +186,7 @@ Reading gained the most on long prompts: at 128K 36.8 % when one chat reads alon
 
 The [kernel guide](LLM-README.md) has an entry for each kernel, and [`config/engine.env`](config/engine.env) lists the switches.
 
-### Reading beside chats that write
+#### Reading beside chats that write
 
 One chat reads 128,000 tokens while one to three others write prose, code and legal text. Every answer was the same in all runs.
 
@@ -153,7 +203,7 @@ Both the reading and the writing gained about 5 %. A writing chat usually pauses
 
 The [five-stage option](options/prefill-five-stages/README.md) keeps the switches it had on December 24 and was not run again with these changes. Its sampled answer quality remains unestablished. The December 24 RealMark and random-prompt tests were not repeated.
 
-## What it needs
+### What it needs
 
 - Twelve V100-SXM2 32 GB cards as three NVLink boards of four. Tensor parallelism stays inside a board; the two pipeline
   hand-offs go over PCIe. Cooling that holds every card under load: a hot card throttles and slows the whole pipeline.
@@ -166,7 +216,7 @@ The [five-stage option](options/prefill-five-stages/README.md) keeps the switche
   415 GB for the model and up to 430 GB for saved conversations. Allow another 432 GB for the 429 GB checkpoint if you use `--convert`. The compiler (CUDA 12.8, 12.6 and 12.4) and Python packages come with the scripts.
 - Volta has FP16 tensor cores only: every 4-bit format is decoded in software, including the MXFP4 layout used here.
 
-## How it works
+### How it works
 
 - Layers 0-13, 14-27 and 28-39 on the three boards, the cuts of PLI Labs' 1Cat-vLLM pull request
   [#1031](https://github.com/1CatAI/1Cat-vLLM/pull/1031). The first stage holds the embedding and the Engram of layers 1
@@ -179,7 +229,7 @@ The [five-stage option](options/prefill-five-stages/README.md) keeps the switche
 - Data between cards goes by our own kernels where they beat NCCL, checked word for word on the cards; where two boards sit
   behind different PCIe root ports it goes through host memory, never directly.
 
-## What is in this repository
+### What is in this repository
 
 | Folder | What it is |
 |---|---|
@@ -191,11 +241,11 @@ The [five-stage option](options/prefill-five-stages/README.md) keeps the switche
 | [`kit/`](kit) | history: each release's changes as a set of files. Nothing in it is needed to run the build; the [kit notes](kit/PP3KIT23-over-cut/README.md) describe the changes |
 | [`options/prefill-five-stages`](options/prefill-five-stages/README.md) | the experimental option above |
 
-## Quality, as tested on 1214
+### Quality, as tested on 1214
 
 The previous 1214 checks reproduced seven long reference answers and verified the conversation store and prefix cache. On December 28 the seven long reference answers and all ten answers of the follow-up test came out as before, and so did 55 more answers together with the twenty likeliest words and their probabilities at 638 places. No benchmark set for answer quality has been run on 1214; the published scores below are of the 1017 build.
 
-## Limits
+### Limits
 
 The saved-chat store ignores `cache_salt`. Use separate server processes and store directories for callers who require isolation. An unusable longer match can hide a shorter usable one. Allow pending writes to complete before shutdown.
 
@@ -229,7 +279,7 @@ serving of your own, from the hardware to the measured stack: [proprietarylegal.
 
 ## Licence and credits
 
-Original documentation and code are Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)); the engine is 1Cat-vLLM and vLLM with our changes and
+[Our own engine](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine) is Apache-2.0; its [CREDITS](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/CREDITS.md) name every file that comes from others, 1CatAI's among them. In this repository, original documentation and code are Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)); the package's engine is 1Cat-vLLM and vLLM with our changes and
 keeps their licence, and parts of it have their own ([LICENSES](LICENSES)). Thanks to DeepSeek (the model, the drafter, the Engram design, the 1214
 encoder), LibertAIDAI (the 1214 NVFP4 pack), NVIDIA (the 1017 NVFP4 pack), 1CatAI and the authors of 1Cat-vLLM's SM70
 work, Dennis Vertzyas ([v100-skinny](https://github.com/dnv2003/v100-skinny)), ISTA-DASLab, ggml, OpenMMLab and the vLLM

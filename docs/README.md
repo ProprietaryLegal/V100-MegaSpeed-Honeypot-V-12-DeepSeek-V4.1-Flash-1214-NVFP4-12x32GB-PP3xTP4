@@ -2,7 +2,7 @@
 
 | File | What it is |
 |---|---|
-| [../README.md](../README.md) | the front page: the 1214 build, its speed, the four-Spark comparison, what it needs, how it works, limits |
+| [../README.md](../README.md) | the front page: the 1214 build on our own engine, how to run it, its speed; then the package on 1Cat-vLLM, its speed, what it needs, how it works, limits |
 | [speed-1214.md](speed-1214.md) | every speed cell of the 1214 bench, and the same cells before and after the last release, written by `tools/speed_tables.py` |
 | [legacy-1017.md](legacy-1017.md) | the 1017 build's front page as it stood at the fifth release: every release's changes and figures, results, quality benchmarks, served settings, what did not work |
 | [../RUNNING.md](../RUNNING.md) | how the build is run: one command, or step by step; what you need, settings, the cards, the conversion, what to do when something fails |
