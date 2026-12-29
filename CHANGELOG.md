@@ -3,6 +3,13 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-29: a card that stands still (package on 1Cat-vLLM)
+
+When one card stood still for more than two minutes and then went on, a few wrong words could go out before the server stopped. Now the other cards wait for it as long as the server
+runs, and no wrong word goes out: after five minutes without an answer the server ends with an error, as before. Tested with the real server and stand-ins for the cards, not on the cards.
+
+To pick up the change: `git pull`, `scripts/stop.sh`, then `scripts/install.sh`. The model files are the same.
+
 ## 2026-12-29: repairs of the package on 1Cat-vLLM
 
 - A tool call that an answer only quotes in inline code, over several lines or right behind closed inline code, is no longer taken for a real one.
