@@ -34,9 +34,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CHATS = 131072                       # context length of the several-chats picture
 PROVISIONAL = False
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
-THEMES = {"light": dict(surface="#fcfcfb", ink="#1a1a19", ink2="#5c5b56", grid="#e4e3df", s1="#2a78d6", s2="#eb6834"),
-          "dark": dict(surface="#1a1a19", ink="#f0efec", ink2="#c3c2b7", grid="#34332f", s1="#3987e5", s2="#d95926")}
-THEMES["light"]["past"], THEMES["dark"]["past"] = "#a3a29b", "#85847c"   # the earlier state, always grey
+# PLI Labs' maize and blue, the same on a light and on a dark page; past is the earlier state, always the quiet blue
+THEMES = {name: dict(surface="#00274c", ink="#ffffff", ink2="#b9cbe0", grid="#1f4b7a", s1="#ffcb05", s2="#4f9be6", past="#6e93ba") for name in ("light", "dark")}
 
 
 def load(path):
