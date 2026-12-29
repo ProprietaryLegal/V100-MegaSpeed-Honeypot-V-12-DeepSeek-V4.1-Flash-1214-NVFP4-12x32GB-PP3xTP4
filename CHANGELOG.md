@@ -6,6 +6,8 @@ What changed in the build, newest first. One entry per window and per decision. 
 ## 2026-12-29: repairs of the package on 1Cat-vLLM
 
 - A tool call that an answer only quotes in inline code, over several lines or right behind closed inline code, is no longer taken for a real one.
+- A downloaded file gets its name only when its checksum was right. After a download that was broken off, `scripts/install.sh --convert` makes the experts and the Engram tables also when
+  only their small lists had come. Before, it took them for finished and called the model ready.
 
 To pick up the change: `git pull`, `scripts/stop.sh`, then `scripts/install.sh`. It puts the engine together again and builds the kernel libraries anew. The model files are the same.
 

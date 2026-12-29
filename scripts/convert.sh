@@ -7,7 +7,7 @@ need_commands git gcc-14 g++-14 nproc flock
 if ! [ -f "$MODEL_DIR/complete" ]; then
   while read -r _ _ _ name _; do [ -e "$CHECKPOINT_DIR/$name.ok" ] || die "$name is missing or was not checked in $CHECKPOINT_DIR; run scripts/weights.sh first"; done < <(grep -v '^#' "$ROOT/config/weights.txt")
   mkdir -p "$MODEL_DIR/base" "$BUILD_DIR/logs"
-  exec 9> "$MODEL_DIR/.lock"; flock -n 9 || die "another conversion is at work in $MODEL_DIR"
+  exec 9> "$MODEL_DIR/.lock"; flock -n 9 || { [ $? = 1 ] && die "another conversion or a download is at work in $MODEL_DIR"; die "files cannot be locked in $MODEL_DIR; name a folder on a drive of this machine in config/settings.env"; }
   have=$(holds "$MODEL_DIR")
   need_space "$MODEL_DIR" $((have < 418 ? 418 - have : 0)) "the converted model"
   cores=$(nproc)  # before the next line: with OMP_NUM_THREADS=1 nproc answers 1
@@ -34,14 +34,15 @@ if ! [ -f "$MODEL_DIR/complete" ]; then
     convert dense.py "$CHECKPOINT_DIR" "$MODEL_DIR/dense.gguf" --template "$BUILD_DIR/template.gguf" --ggml "$ggml/bin/libggml-base.so" --threads "$cores"
   fi
 
-  if ! [ -f "$MODEL_DIR/experts/manifest.json" ]; then
+  # A download that was broken off can have brought the small lists without the large files they speak of.
+  if ! [ -f "$MODEL_DIR/experts/manifest.json" ] || [ "$(compgen -G "$MODEL_DIR/experts/L*-hot.bin" | wc -l)" != 160 ]; then
     # A process needs about 1 GB of memory and one core. Stopped halfway, it goes on with the layer it was at.
     workers=$(awk -v cores="$cores" '/MemAvailable/ {m = int($2 / 2097152); w = m < cores ? m : cores; print (w < 1 ? 1 : w > 40 ? 40 : w)}' /proc/meminfo)
     say "the routed experts, 40 layers, $workers processes"
     convert experts.py "$CHECKPOINT_DIR" "$MODEL_DIR/experts" --schema "$ROOT/engine/src/vllm/model_executor/layers/fused_moe/experts/expert_pack576.py" --workers "$workers"
   fi
 
-  if ! [ -f "$MODEL_DIR/engram.json" ]; then
+  if ! [ -f "$MODEL_DIR/engram.json" ] || ! [ -f "$MODEL_DIR/engram.bin" ]; then
     say "the Engram tables, about 10 minutes"
     convert engram.py "$CHECKPOINT_DIR" "$MODEL_DIR/engram.json"
   fi
