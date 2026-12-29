@@ -44,7 +44,9 @@ Each script stops with one plain line if something it needs is missing.
 - **152 GiB of memory**: about 64 for the server and 88 for saved conversations, which can be made smaller (below). Measured: 34 GiB after the start, 40 after a hundred requests. Our machine has 1 TB, and what the server does
   not use holds the Engram file in the page cache; how much slower it is with little memory was not measured.
 - **Drive space**: 30 GB for the build, 415 GB for the model, up to 430 GB for saved conversations. The installer checks for 418 GB for the model and, with `--convert`, another 432 GB for the 429 GB checkpoint.
-  The model belongs on NVMe: the server reads its Engram table from there while it answers.
+  The model belongs on NVMe: the server reads its Engram table from there while it answers. From a hard drive our four-card build
+  answered short questions and ended at the first long prompt. `scripts/check.sh` asks Linux what the drive is. In a virtual machine and behind some RAID
+  controllers an SSD can pass for a hard drive: `MODEL_ON_SSD=1 scripts/install.sh` goes on.
 
 ## Settings
 

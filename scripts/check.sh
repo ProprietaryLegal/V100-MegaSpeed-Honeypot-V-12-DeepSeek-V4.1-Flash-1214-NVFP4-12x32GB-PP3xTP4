@@ -45,6 +45,13 @@ for drive in "${!want[@]}"; do
   else no "${want[$drive]} GB of free space for ${whose[$drive]}; there are ${free[$drive]}. Name folders on other drives in config/settings.env"; fi
 done
 
+# A prompt asks for thousands of single rows of the Engram tables at once. A hard drive gives a few hundred a second, and the cards wait only seconds for each other.
+# Linux takes the virtio disk of a virtual machine for a hard drive too, and some SSDs behind a RAID controller: MODEL_ON_SSD=1 goes on.
+at=$MODEL_DIR/engram.bin; while ! [ -e "$at" ]; do at=$(dirname "$at"); done
+if [ -z "${MODEL_ON_SSD:-}" ] && [ "$(lsblk -ndo ROTA "$(df --output=source "$at" | tail -1)" 2> /dev/null | tr -d ' ')" = 1 ]; then
+  no "an SSD, best an NVMe, for the model: Linux takes the drive of $at for a hard drive. The server reads single rows of the Engram tables from it while it answers; from a hard drive our four-card build answered short questions and ended at the first long prompt. Name another folder as MODEL_DIR in config/settings.env. If it is an SSD all the same (in a virtual machine or behind a RAID controller Linux cannot always tell): MODEL_ON_SSD=1 scripts/install.sh"
+fi
+
 if [ -n "$cards" ] && [ -x "$PY" ] && [ -e "$VENV/.packages" ] && [ -z "$quick" ]; then
   busy=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader -i "$cards" | wc -l)
   if [ "$busy" != 0 ]; then echo "note     the cards are in use by $busy programs; whether they reach each other was not tried"
@@ -58,6 +65,7 @@ p = [(a, b) for a in range(12) for b in range(12) if a != b and (how[c[a], c[b]]
 print(",".join(f"{a}:{b}" for a, b in p))
 P
 )
+    "$PY" -I -c 'import torch' 2> /dev/null || true  # once before the clock starts: read from a slow drive that alone takes a minute or two
     devices=$(visible_devices "$cards")
     if said=$(env -u LD_LIBRARY_PATH CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$devices" timeout 120 "$PY" -I "$ROOT/scripts/links.py" "$pairs" 2>&1); then ok "the cards hand each other data undamaged ($(tr ',' '\n' <<< "$pairs" | wc -l) pairs)"
     else
