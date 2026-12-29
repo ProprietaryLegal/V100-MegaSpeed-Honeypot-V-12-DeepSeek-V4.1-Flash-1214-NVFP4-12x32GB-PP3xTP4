@@ -266,7 +266,7 @@ The saved-chat store ignores `cache_salt`. Use separate server processes and sto
   This build has no fix for it.
 - **A long prompt is not always read at full speed.** For 60 seconds after several chats were open side by side, the two boards do not share the reading, so that a chat that comes back is answered quickly: 128K then takes 11.7 seconds instead of 9.0.
   A question that arrives while a long prompt is being shared waits about a third of a second longer for its first word.
-- **Tool calls:** two rare faults are left, both only with malformed or quoted calls. A correct call behind a broken one in the same block is lost, and a call that an answer merely quotes in inline code can be taken for a real one.
+- **Tool calls:** one rare fault is left, only with malformed calls: a correct call behind a broken one in the same block is lost.
 - Prompts released together share one reading speed, so the last first token waits for all of them (see the tables).
 - A cached or restored turn is not token-identical to a cold read of the same text: the new rows are read in another
   chunk, so the four-card sums round in another order.

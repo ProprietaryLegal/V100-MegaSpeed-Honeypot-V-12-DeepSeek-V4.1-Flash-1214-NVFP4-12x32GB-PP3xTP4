@@ -3,6 +3,12 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-29: repairs of the package on 1Cat-vLLM
+
+- A tool call that an answer only quotes in inline code, over several lines or right behind closed inline code, is no longer taken for a real one.
+
+To pick up the change: `git pull`, `scripts/stop.sh`, then `scripts/install.sh`. It puts the engine together again and builds the kernel libraries anew. The model files are the same.
+
 ## 2026-12-29: the build runs on our own engine
 
 DeepSeek-V4.1-Flash-1214 is served on twelve cards by the [V100 Megaspeed Honeypot engine](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine), one program in Rust with CUDA kernels, and no Python while it serves.

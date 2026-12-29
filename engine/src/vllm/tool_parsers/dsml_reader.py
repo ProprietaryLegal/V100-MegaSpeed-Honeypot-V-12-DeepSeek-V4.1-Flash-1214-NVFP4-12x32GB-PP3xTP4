@@ -24,6 +24,7 @@ from vllm.tool_parsers.utils import partial_tag_overlap
 _OPEN = "<｜DSML｜"
 _CLOSE = "</｜DSML｜"
 _FENCE = re.compile("(?<!`)```")
+_INLINE = re.compile("(?<!`)`{1,2}(?!`)")
 
 # No tag is longer. What may still become one is held back and read again with every
 # piece, so a quote that is never closed must not hold the rest of the answer.
@@ -271,6 +272,7 @@ class DsmlReader:
         # one ends.
         self._block_open = False
         self._fences = 0
+        self._inline = 0
         self._state: _State = _InText()
         self._buffer = ""
         self._at = 0
@@ -373,8 +375,8 @@ class DsmlReader:
         end = found if found >= 0 else self._end_without(_OPEN)
         text = self._take(end)
         seen = state.tail + text
-        if "`" in text:
-            self._fences += len(_FENCE.findall(seen)) - len(_FENCE.findall(state.tail))
+        if "`" in text or self._inline:
+            self._count_backticks(state.tail, seen)
         state.tail = seen[-(len(_CLOSE) - 1) :]
         shape = Shape.STRAY_TAG if _CLOSE in seen else None
         self._append_text(text, shape, events)
@@ -390,7 +392,7 @@ class DsmlReader:
             return False
         raw = self._take(tag.end())
         # The right opener always means a call. What only resembles one may be quoted.
-        quoted = self._fences % 2 == 1 or seen.endswith("`")
+        quoted = self._fences % 2 == 1 or self._inline % 2 == 1
         if tag.lastgroup == "block":
             is_meant = raw == tags.opener or not quoted
         else:
@@ -407,6 +409,16 @@ class DsmlReader:
         else:
             self._state = _InBareInvoke(raw, tag["name"])
         return True
+
+    def _count_backticks(self, tail: str, seen: str) -> None:
+        """``seen`` is ``tail``, which was counted before, and what has come since.
+        Inline code goes on over a line's end, but not past an empty line or a fence."""
+        self._fences += len(_FENCE.findall(seen)) - len(_FENCE.findall(tail))
+        start = max(seen.rfind("\n\n"), seen.rfind("```"))
+        if start >= 0:
+            self._inline = len(_INLINE.findall(seen, start))
+        else:
+            self._inline += len(_INLINE.findall(seen)) - len(_INLINE.findall(tail))
 
     def _read_block(self, state: _InBlock, events: list[Event]) -> bool:
         state.raw += self._take_blanks()
@@ -525,6 +537,7 @@ class DsmlReader:
         return True
 
     def _open_call(self, raw: str, tag: re.Match[str], events: list[Event]) -> None:
+        self._inline = 0
         events.append(CallOpened(raw, tag["name"]))
         if tag["ends"]:
             events.append(CallClosed(""))
