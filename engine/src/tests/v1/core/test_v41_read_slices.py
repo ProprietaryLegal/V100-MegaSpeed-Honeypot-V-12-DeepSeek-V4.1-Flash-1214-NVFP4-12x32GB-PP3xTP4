@@ -65,7 +65,7 @@ def test_company_file_is_read_by_add_request_only_while_none_is_open(tmp_path, m
 
     reads = []
     book = SimpleNamespace(
-        requests={}, connector=None, log_stats=False, _v41_read_company=lambda: reads.append(len(book.requests)),
+        requests={}, connector=None, v41_twice=None, log_stats=False, _v41_read_company=lambda: reads.append(len(book.requests)),
         _enqueue_waiting_request=lambda r: None,
     )
     for name in "ab":
