@@ -1,6 +1,6 @@
 # Running the package on 1Cat-vLLM
 
-The build itself now runs on our own engine, with [three commands](README.md#run-it). This page is for the package.
+For DeepSeek text, [run version 4 of our own engine](README.md#run-it) with DeepSeek’s checkpoint. This page covers the text-only package on 1Cat-vLLM.
 
 Everything the server needs is in this repository or is fetched by its scripts from a public address, with a fixed version and a checksum. Work in
 a folder of the clone; nothing is installed outside it except the Ubuntu packages of step 1.

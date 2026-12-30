@@ -3,6 +3,10 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-30 · Version 4 of the V100 Megaspeed Honeypot engine
+
+Version 4 accepts text only for DeepSeek. We tested it on four, eight and twelve cards. `scripts/deepseek.sh` makes the twelve-card text pack from DeepSeek’s own checkpoint. [How to run it](README.md#run-it). We measured speed and accuracy on our own engine on December 29, before version 4.
+
 ## 2026-12-29: a model folder with links (package on 1Cat-vLLM)
 
 `scripts/model.sh` put a file that was not the published one aside as `.bad`, also when a link in the model folder led to it. Another build that was using the file no longer found it.

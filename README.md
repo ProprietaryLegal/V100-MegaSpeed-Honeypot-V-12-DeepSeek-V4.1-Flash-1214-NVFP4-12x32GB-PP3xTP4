@@ -10,6 +10,8 @@ The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V10
 
 ## Run it
 
+Version 4 accepts text only for DeepSeek. We tested it on four, eight and twelve cards. `scripts/deepseek.sh` makes the twelve-card text pack from DeepSeek’s own checkpoint.
+
 ```bash
 git clone https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine.git honeypot
 cd honeypot
@@ -17,11 +19,13 @@ read -r -a cards -p "Enter twelve space-separated nvidia-smi indices, four per N
 scripts/deepseek.sh "${cards[@]}"
 ```
 
-The script builds the engine, fetches DeepSeek's weights (510 GB), checks every file, packs them for the cards and starts the server on 127.0.0.1:8000. It needs twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver from 570 to 580, the CUDA 12.8 toolkit, g++ 13, Rust with `rustup`, Python 3.9 or later for the packing, 256 GB of RAM with `ulimit -l unlimited`, and 1.1 TB of drive space. Port, number of chats and their length are [settings at the top of the script](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/scripts/deepseek.sh).
+The script builds the engine, fetches DeepSeek's weights (510 GB), checks every file, packs them for the cards and starts the server on 127.0.0.1:8000. It needs twelve V100-SXM2 32 GB on three NVLink boards of four, the CUDA 12.8 toolkit, g++ 13, Rust with `rustup`, Python 3.9 or later for packing and 1.1 TB of drive space. Check the [driver and memory requirements](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine#run-it) before starting. Port, number of chats and their length are [settings at the top of the script](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/scripts/deepseek.sh).
 
 **What was tried.** On December 29 we cloned the engine afresh, built it and started it with this script on our twelve cards. It answered over both APIs, held a Claude Code session, stopped cleanly, and no card reported an error. The 510 GB download and the full packing have not been tried with this script yet: the packed files were there already.
 
 ## Speed
+
+We measured these speeds on December 29, before version 4.
 
 A prompt of 128K tokens is read at **15,239 tokens/s**: the answer begins after 8.6 seconds. One chat of that length then writes **360 tokens/s of code or 213 of prose**; three together write 916 and 561. A next turn with 1,024 new tokens begins to answer after **0.35 seconds**. [Every figure](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md).
 
