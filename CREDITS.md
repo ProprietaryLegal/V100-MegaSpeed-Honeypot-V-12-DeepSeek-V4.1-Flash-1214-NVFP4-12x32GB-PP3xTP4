@@ -10,7 +10,7 @@ from the credits of the eight-card builds (checked there on 2026-11-03 and 2026-
 
 ## The layout: 1Cat-vLLM #1031
 
-- **[1CatAI/1Cat-vLLM #1031](https://github.com/1CatAI/1Cat-vLLM/pull/1031)**, "DeepSeek-V4.1-Flash on V100: PP3xTP4
+- **[1CatAI/1Cat-vLLM #1031](https://github.com/1CatAI/1CatRT/pull/1031)**, "DeepSeek-V4.1-Flash on V100: PP3xTP4
   (12 GPUs, 256K) and PP2xTP4 (8 GPUs)", opened 2026-10-07 by PLI Labs' founder (open on 2026-11-17). It ran DeepSeek-V4.1-Flash from the official checkpoint on twelve V100 cards as three stages
   of four, with `VLLM_PP_LAYER_PARTITION=14,14,12`. This build takes from it:
   - the two cuts, at layers 14 and 28, and the rule behind them ("Only legal stage cuts are accepted: 20 for PP2; 14
@@ -22,7 +22,7 @@ from the credits of the eight-card builds (checked there on 2026-11-03 and 2026-
   The pull request ran at about 3 tok/s on an eager engine. The kit in this repository is new code on the fast
   engine of the eight-card builds; no file of #1031 is copied here. The record of that earlier twelve-card work is
   in the research hub [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research).
-- **[#1030](https://github.com/1CatAI/1Cat-vLLM/pull/1030)** (same author; open on 2026-11-17): the MXFP4 MoE
+- **[#1030](https://github.com/1CatAI/1CatRT/pull/1030)** (same author; open on 2026-11-17): the MXFP4 MoE
   geometry for V4.1 (384 experts, top-6; drafter 128, top-3) and the skinny split-K, which #1031 is stacked on.
 
 ## Model and weights
@@ -55,25 +55,25 @@ The 1017 build (until 2026-12-16):
 
 ## Engine and kernels
 
-- **1CatAI** ([1CatAI/1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM), Apache-2.0): the SM70 vLLM fork.
-  - **yangzhuxinyzx**: [#1277](https://github.com/1CatAI/1Cat-vLLM/pull/1277) (merged 2026-10-27), the
+- **1CatAI** ([1CatAI/1Cat-vLLM](https://github.com/1CatAI/1CatRT/tree/release/v1.6), Apache-2.0): the SM70 vLLM fork.
+  - **yangzhuxinyzx**: [#1277](https://github.com/1CatAI/1CatRT/pull/1277) (merged 2026-10-27), the
     DeepSeek-V4.1-Flash package for 4x V100. Volta sPLIt ported it to two boards; this build's engine descends from
     that port. The kit changes files of that package (`models/deepseek_v41/`) and of the engine around it.
-  - **Peuqui**: [#742](https://github.com/1CatAI/1Cat-vLLM/pull/742) (merged 2026-10-03), the `sm70_skinny` QPN MoE
+  - **Peuqui**: [#742](https://github.com/1CatAI/1CatRT/pull/742) (merged 2026-10-03), the `sm70_skinny` QPN MoE
     backend for NVFP4 and MXFP4, which runs every routed expert of this build;
-    [#1362](https://github.com/1CatAI/1Cat-vLLM/pull/1362) (merged 2026-11-16), "Skip the embedding, final norm, LM
+    [#1362](https://github.com/1CatAI/1CatRT/pull/1362) (merged 2026-11-16), "Skip the embedding, final norm, LM
     head and encoder towers a pipeline stage does not hold", the precedent for taking the embedding off the middle
-    stage (our change is new code); [#1282](https://github.com/1CatAI/1Cat-vLLM/pull/1282) and
-    [#1280](https://github.com/1CatAI/1Cat-vLLM/pull/1280), prompt-read work carried in the engine's patch series.
-  - **kezboard233**: [#1157](https://github.com/1CatAI/1Cat-vLLM/pull/1157) (merged 2026-11-10), the native
+    stage (our change is new code); [#1282](https://github.com/1CatAI/1CatRT/pull/1282) and
+    [#1280](https://github.com/1CatAI/1CatRT/pull/1280), prompt-read work carried in the engine's patch series.
+  - **kezboard233**: [#1157](https://github.com/1CatAI/1CatRT/pull/1157) (merged 2026-11-10), the native
     block-scale QPN8 GEMM, read for the kernel research.
   - Since December 2026 the project's repository is named 1CatRT. Read for the third re-cut of kit 23 (states read on
-    2026-12-23): **yangzhuxinyzx**, [#1588](https://github.com/1CatAI/1Cat-vLLM/pull/1588) (merged 2026-11-21), whose
-    register-resident mHC kernel ours is adapted from; **Peuqui**, [#2063](https://github.com/1CatAI/1Cat-vLLM/pull/2063)
+    2026-12-23): **yangzhuxinyzx**, [#1588](https://github.com/1CatAI/1CatRT/pull/1588) (merged 2026-11-21), whose
+    register-resident mHC kernel ours is adapted from; **Peuqui**, [#2063](https://github.com/1CatAI/1CatRT/pull/2063)
     (merged 2026-12-23), the idea of tensor cores for block FP8 from two rows on, used in the drafter's kernels (no code
-    copied); **Leonccaa**, [#1974](https://github.com/1CatAI/1Cat-vLLM/pull/1974) and
-    [#2018](https://github.com/1CatAI/1Cat-vLLM/pull/2018), two faults in a card-to-card gather that we checked our own
-    sums and gathers for (absent); **Jozkah**, [#2140](https://github.com/1CatAI/1Cat-vLLM/pull/2140) (open), prompt kernels
+    copied); **Leonccaa**, [#1974](https://github.com/1CatAI/1CatRT/pull/1974) and
+    [#2018](https://github.com/1CatAI/1CatRT/pull/2018), two faults in a card-to-card gather that we checked our own
+    sums and gathers for (absent); **Jozkah**, [#2140](https://github.com/1CatAI/1CatRT/pull/2140) (open), prompt kernels
     for NVFP4 experts, read and not used.
   - The rule by which a sampled guess is kept (`MAX_COUPLING`): speculative sampling, Leviathan et al.
     ([arXiv 2211.17192](https://arxiv.org/abs/2211.17192)) and Chen et al. ([arXiv 2302.01318](https://arxiv.org/abs/2302.01318)); the
@@ -96,7 +96,7 @@ The 1017 build (until 2026-12-16):
   and its torch-profiler hooks used by the time budget (arm T). Kit 23's detokenizer tail is vLLM
   [#67153](https://github.com/vllm-project/vllm/pull/67153) with the docstring of
   [#68780](https://github.com/vllm-project/vllm/pull/68780), as carried to 1Cat-vLLM in
-  [#1824](https://github.com/1CatAI/1Cat-vLLM/pull/1824).
+  [#1824](https://github.com/1CatAI/1CatRT/pull/1824).
 - **NVIDIA** NCCL and the CUDA toolkit: the four-card sums and the hand-off probes. The order in which NCCL adds
   (`device/all_reduce.h`, BSD-3) is reproduced by `ROWS_EXCHANGE`; no NCCL code is copied.
 - **potatoesndbacon** ([maya-volta-deepseek](https://github.com/potatoesndbacon/maya-volta-deepseek), MIT): the idea of one

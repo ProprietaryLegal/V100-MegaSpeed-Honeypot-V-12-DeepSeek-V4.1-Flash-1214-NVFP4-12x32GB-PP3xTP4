@@ -1,6 +1,6 @@
 # Community benchmarks on the twelve-card build (2026-11-20 to 2026-11-22)
 
-The sets the [1Cat-vLLM README](https://github.com/1CatAI/1Cat-vLLM) cites, run against this build's serving port as it
+The sets the [1Cat-vLLM README](https://github.com/1CatAI/1CatRT/tree/release/v1.6) cites, run against this build's serving port as it
 serves: HumanEval+ and MBPP+ (EvalPlus), MATH-500, GSM8K, MMLU, MMLU-Pro, LegalBench, LongBench-E, and WikiText-2
 perplexity. Every score is **MEASURED** by the set's own scorer against the set's own answers; nothing in the build
 graded itself. The comparison column is other people's figures for the original DeepSeek-V4.1-Flash-1017 weights

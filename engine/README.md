@@ -1,7 +1,7 @@
 # The engine
 
-[`src/`](src) is the whole engine that serves: [1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM) at the merge of
-[#1277](https://github.com/1CatAI/1Cat-vLLM/pull/1277) (`899e9ed`, 2026-10-27) with the changes of PLI Labs' eight-card and twelve-card builds, kit
+[`src/`](src) is the whole engine that serves: [1Cat-vLLM](https://github.com/1CatAI/1CatRT/tree/release/v1.6) at the merge of
+[#1277](https://github.com/1CatAI/1CatRT/pull/1277) (`899e9ed`, 2026-10-27) with the changes of PLI Labs' eight-card and twelve-card builds, kit
 `PP3KIT23-over-cut` and the conversation store included. `scripts/build.sh` compiles it; nothing has to be applied to it. Upstream's tests, documentation and
 continuous-integration files that this build does not use are left out. Comment lines that named private hosts, folders or working records were reworded.
 The compiled kernel libraries it loads are built from [`../kernels`](../kernels).
@@ -21,7 +21,7 @@ belong to. The kits stay in [`../kit`](../kit) as history.
 
 The build serves from its own copy of the engine of our eight-card build, Volta Max uPLIft (commit `f20d155`: the
 baseline `a7b0ebf` plus that build's draft-cut kit). It descends from 1Cat-vLLM
-[#1277](https://github.com/1CatAI/1Cat-vLLM/pull/1277) through the PP2 x TP4 port of Volta sPLIt and the native
+[#1277](https://github.com/1CatAI/1CatRT/pull/1277) through the PP2 x TP4 port of Volta sPLIt and the native
 expert path of Volta Max uPLIft. Every change for twelve cards reaches that tree as a **kit**: a folder with
 `MANIFEST` (path, sha256 of the file it replaces, sha256 of the new file), `apply.sh SRC VENV BACKUP`,
 `rollback.sh` and `files/`. A kit is applied to both the engine's source tree and the venv's site-packages,

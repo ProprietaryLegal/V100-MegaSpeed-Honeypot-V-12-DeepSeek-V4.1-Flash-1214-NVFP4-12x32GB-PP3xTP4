@@ -10,10 +10,11 @@ The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V10
 
 ## Run it
 
-```sh
+```bash
 git clone https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine.git honeypot
 cd honeypot
-scripts/deepseek.sh 0 1 2 3 4 5 6 7 8 9 10 11      # the cards as nvidia-smi counts them, each four in a row on one NVLink board
+read -r -a cards -p "Enter twelve space-separated nvidia-smi indices, four per NVLink board > "
+scripts/deepseek.sh "${cards[@]}"
 ```
 
 The script builds the engine, fetches DeepSeek's weights (510 GB), checks every file, packs them for the cards and starts the server on 127.0.0.1:8000. It needs twelve V100-SXM2 32 GB on three NVLink boards of four, an NVIDIA driver from 570 to 580, the CUDA 12.8 toolkit, g++ 13, Rust with `rustup`, Python 3.9 or later for the packing, 256 GB of RAM with `ulimit -l unlimited`, and 1.1 TB of drive space. Port, number of chats and their length are [settings at the top of the script](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/scripts/deepseek.sh).
@@ -59,7 +60,7 @@ GSM8K is all 1,319 questions, 8-shot, strict match. [How they were run](https://
 
 - For the quality of its answers we have the test sets above and nothing more. On one short prompt we checked all forty layers against DeepSeek's own code.
 - It keeps chats on the cards only. It has no store for finished DeepSeek chats in memory or on disk.
-- As started by the script it takes eight chats of up to 270,336 tokens. We have measured its speed up to 256K. Started with `LONGEST=524288` it read one chat of 478,156 tokens in 33.3 seconds and found all five lines hidden in it; the next turn began after 0.13 seconds.
+- The script starts with eight chats of up to 524,288 tokens each. We measured speed through 256K. In [one longer test](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md#one-very-long-chat) the engine read 478,156 tokens in 33.3 seconds and found all five hidden lines. The next turn began after 0.13 seconds.
 - Expect broken answers to a bare "Hi" without a system prompt. That is a fault of the 1214 weights ([below](#limits)).
 
 ## The package on 1Cat-vLLM
@@ -68,7 +69,7 @@ This is the build as we released it on December 28, 2026, on 1CatAI's engine. Th
 
 DeepSeek-V4.1-Flash-1214 served from twelve Tesla V100 cards: three pipeline stages of four tensor-parallel cards, all
 15,360 routed experts in card memory (MXFP4 with the exact values of the NVFP4 source), eight slots for chats of up to 524,288 tokens, DSpark speculative decoding, and
-vLLM's OpenAI and Anthropic APIs. The engine is PLI Labs' copy of [1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM), the
+vLLM's OpenAI and Anthropic APIs. The engine is PLI Labs' copy of [1Cat-vLLM](https://github.com/1CatAI/1CatRT/tree/release/v1.6), the
 SM70 fork of vLLM; its whole source with every change of this build is in [`engine/src`](engine/src), the kernels are in [`kernels/`](kernels).
 
 ### Run the package
@@ -229,7 +230,7 @@ The [five-stage option](options/prefill-five-stages/README.md) keeps the switche
 ### How it works
 
 - Layers 0-13, 14-27 and 28-39 on the three boards, the cuts of PLI Labs' 1Cat-vLLM pull request
-  [#1031](https://github.com/1CatAI/1Cat-vLLM/pull/1031). The first stage holds the embedding and the Engram of layers 1
+  [#1031](https://github.com/1CatAI/1CatRT/pull/1031). The first stage holds the embedding and the Engram of layers 1
   and 14; the last the drafter, the head and a mirror of KV source 20. 5,376 / 5,376 / 4,608 routed experts by stage, none
   in host memory.
 - Eight slots keep eight conversations warm; a chat's next turn reads only what it added. Eight chats of 524,272 tokens each fit at once: the fullest card used 30,651 of the 31,998 MiB we allow it. A conversation store saves
@@ -277,7 +278,7 @@ The saved-chat store ignores `cache_salt`. Use separate server processes and sto
 ## Related builds and research
 
 Earlier builds, for DeepSeek's October model (1017) and superseded:
-[Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4) ·
+[Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4/tree/7ccbffd782da9239582e56ce165b01593d6fe71e) ·
 [Volta Full NVFP4](https://github.com/ProprietaryLegal/Volta-Full-NVFP4-DeepSeek-V4.1-Flash-8xV100) ·
 [Volta sPLIt](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/tree/volta-split-1017).
 Research: [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research)
@@ -299,7 +300,5 @@ project. Every source: [CREDITS.md](CREDITS.md).
 ## The 1017 build (legacy)
 
 Until 2026-12-16 this build served DeepSeek-V4.1-Flash-1017 (NVIDIA's NVFP4 experts with the ISTA-DASLab GGUF, four
-slots, 175 W; kit 11 at the end). It measured 135 to 138 tok/s for one request on fresh text and 324 to 329 tok/s summed
-over four, read cold prompts of 60K to 426K tokens at 4,300 to 4,760 tok/s, and scored 92.7 on HumanEval+, 97.0 on
-MATH-500 and 86.4 on MMLU-Pro (community sets, run on 1017). Its full page, release history, measurements and
+slots, 175 W; kit 11 at the end). Its full page, release history, measurements and
 benchmarks are in [docs/legacy-1017.md](docs/legacy-1017.md).

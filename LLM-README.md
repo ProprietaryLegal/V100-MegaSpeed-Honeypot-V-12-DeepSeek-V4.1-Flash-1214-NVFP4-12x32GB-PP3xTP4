@@ -1,5 +1,7 @@
 # Port a kernel on the V100 Megaspeed Honeypot V-12 for DeepSeek (twelve cards)
 
+This guide covers the [package on 1Cat-vLLM](README.md#the-package-on-1cat-vllm). The [V100 Megaspeed Honeypot engine](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine) has its own kernels.
+
 ## Library index
 
 Find the name in an error or trace.

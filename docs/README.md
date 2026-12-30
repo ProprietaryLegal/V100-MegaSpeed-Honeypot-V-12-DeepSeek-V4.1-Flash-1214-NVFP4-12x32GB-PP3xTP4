@@ -3,9 +3,9 @@
 | File | What it is |
 |---|---|
 | [../README.md](../README.md) | the front page: the 1214 build on our own engine, how to run it, its speed; then the package on 1Cat-vLLM, its speed, what it needs, how it works, limits |
-| [speed-1214.md](speed-1214.md) | every speed cell of the 1214 bench, and the same cells before and after the last release, written by `tools/speed_tables.py` |
+| [speed-1214.md](speed-1214.md) | every speed cell of the 1214 bench on 1Cat-vLLM, and the same cells before and after the last release, written by `tools/speed_tables.py` |
 | [legacy-1017.md](legacy-1017.md) | the 1017 build's front page as it stood at the fifth release: every release's changes and figures, results, quality benchmarks, served settings, what did not work |
-| [../RUNNING.md](../RUNNING.md) | how the build is run: one command, or step by step; what you need, settings, the cards, the conversion, what to do when something fails |
+| [../RUNNING.md](../RUNNING.md) | the package on 1Cat-vLLM, its installer, settings, conversion and troubleshooting |
 | [running-1017.md](running-1017.md) | how the build of November 2026 was run, and how a change was tested before it served |
 | [../options/prefill-five-stages/README.md](../options/prefill-five-stages/README.md) | the prefill option: five stages on the same cards and engine, its speed against the default build, what is worse and not settled, profile, switches and start |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | three stages and their cuts, what crosses a boundary, the scheduler's spacing rule, slots, prompt chunks and the two sources of another rounding, memory per stage, the card limit, the kits, serving without checks on the public port |

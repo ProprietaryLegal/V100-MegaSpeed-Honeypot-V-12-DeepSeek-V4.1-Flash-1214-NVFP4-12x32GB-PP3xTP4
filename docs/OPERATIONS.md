@@ -1,7 +1,6 @@
 # Operations of the 1017 build (history)
 
-How the build of November 2026 was installed, checked before it served, and stopped. To run the build of today, follow [../RUNNING.md](../RUNNING.md):
-its scripts install, start and stop the server. The rule that a server is checked on a test port before it serves is still ours, and this page is where it is
+How the build of November 2026 was installed, checked before it served, and stopped. For the current build, see [Run it](../README.md#run-it). For the package on 1Cat-vLLM, see [RUNNING.md](../RUNNING.md). The rule that a server is checked on a test port before it serves is still ours, and this page is where it is
 written down. Paths are placeholders.
 
 ## What you need

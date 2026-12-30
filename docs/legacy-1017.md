@@ -4,7 +4,7 @@ This page is the repository's front page as it stood at its fifth release, moved
 DeepSeek-V4.1-Flash-1214 (2026-12-17). Every figure on it was measured on the 1017 weights and earlier kits; none is a
 figure of the 1214 build. Links point to the files as they are now. Other records of the 1017 build:
 
-- the build of today is run by the scripts of this repository ([../RUNNING.md](../RUNNING.md)); the steps below are history;
+- [Run the current build](../README.md#run-it) or [install the package on 1Cat-vLLM](../RUNNING.md).
 - [measurements.md](measurements.md), [measurements-2026-11-18.md](measurements-2026-11-18.md),
   [measurements-2026-11-19-morning.md](measurements-2026-11-19-morning.md): every measured table of that build;
 - [benchmarks.md](benchmarks.md): the community benchmark sets (HumanEval+, MBPP+, MATH-500, GSM8K, MMLU, MMLU-Pro,
@@ -33,14 +33,14 @@ window, the kernel and optimization plan and the time budget. The serving profil
 not shipped as a file. The window driver, its chains, the bench tools and the launcher are not in this release: they name
 the host's layout ([NOT-YET-PUBLISHED.md](../NOT-YET-PUBLISHED.md)).
 
-The engine is PLI Labs' copy of [1CatAI/1Cat-vLLM](https://github.com/1CatAI/1Cat-vLLM), the SM70 fork of vLLM, with
-the DeepSeek-V4.1-Flash package of [#1277](https://github.com/1CatAI/1Cat-vLLM/pull/1277), as PLI Labs' eight-card builds
+The engine is PLI Labs' copy of [1CatAI/1Cat-vLLM](https://github.com/1CatAI/1CatRT/tree/release/v1.6), the SM70 fork of vLLM, with
+the DeepSeek-V4.1-Flash package of [#1277](https://github.com/1CatAI/1CatRT/pull/1277), as PLI Labs' eight-card builds
 carry it at commit `f20d155`. Every change for twelve cards reaches that tree as a kit of whole engine files; the serving
 kit is engine `9733024` plus every adopted change since, 55 files (44 published; the conversation store's modules and
 the compiled libraries are withheld). Each kit's `MANIFEST` pins the sha256 of every file it
 replaces and of every new file, so a kit applies only to the bytes it was cut for and comes out byte for byte. The base
 engine is not published as a tree; [engine/README.md](../engine/README.md) lists every kit with its commit and state. The
-three-stage layout is that of PLI Labs' 1Cat-vLLM pull request [#1031](https://github.com/1CatAI/1Cat-vLLM/pull/1031),
+three-stage layout is that of PLI Labs' 1Cat-vLLM pull request [#1031](https://github.com/1CatAI/1CatRT/pull/1031),
 which ran this model on twelve cards at about 3 tok/s on an eager engine (UPSTREAM); the kit here is new code on the
 fast engine, and no file of #1031 is copied.
 
@@ -191,8 +191,8 @@ byte-identical, Xid 0, the four-chat high under the memory line, and the reads a
   [#64892](https://github.com/vllm-project/vllm/pull/64892)): on a separate V100 bench card the mandatory branch took
   7.168 µs a call where 5.61 was needed; exact 40 of 40.
 - **A group-wave expert prefill kernel**, a port of the SM70 group-wave schedule of 1Cat-vLLM
-  [#1595](https://github.com/1CatAI/1Cat-vLLM/pull/1595), read with the append dispatch of
-  [#1601](https://github.com/1CatAI/1Cat-vLLM/pull/1601) (UPSTREAM: 1.90 times on a whole Qwen package on four V100s):
+  [#1595](https://github.com/1CatAI/1CatRT/pull/1595), read with the append dispatch of
+  [#1601](https://github.com/1CatAI/1CatRT/pull/1601) (UPSTREAM: 1.90 times on a whole Qwen package on four V100s):
   bitwise exact, and slower on every cell of the bench card, 23.793 / 26.096 ms a layer against the resident pack's
   17.958 / 21.029 (balanced / skewed input; the bar was 2.0 ms faster).
 - **A 4-bit dense pack for the drafter's query projections**: slower than the FP8 GEMV it would replace, the 27
@@ -388,9 +388,9 @@ dense library picks its split count from a chunk's row count, at all sixteen row
 
 Contributors: the layout and its exactness evidence are from 1Cat-vLLM #1031 (PP3 against PP2 bitwise identical over
 2,744 tensors, UPSTREAM); the engine descends from yangzhuxinyzx's
-[#1277](https://github.com/1CatAI/1Cat-vLLM/pull/1277) through PLI Labs' two-board port; every routed expert runs on
-Peuqui's `sm70_skinny` QPN backend ([#742](https://github.com/1CatAI/1Cat-vLLM/pull/742)) with Dennis Vertzyas'
-[v100-skinny](https://github.com/dnv2003/v100-skinny) kernels; Peuqui's [#1362](https://github.com/1CatAI/1Cat-vLLM/pull/1362)
+[#1277](https://github.com/1CatAI/1CatRT/pull/1277) through PLI Labs' two-board port; every routed expert runs on
+Peuqui's `sm70_skinny` QPN backend ([#742](https://github.com/1CatAI/1CatRT/pull/742)) with Dennis Vertzyas'
+[v100-skinny](https://github.com/dnv2003/v100-skinny) kernels; Peuqui's [#1362](https://github.com/1CatAI/1CatRT/pull/1362)
 is the precedent for taking the embedding off the middle stage (our change is new code). Every source is in
 [CREDITS.md](../CREDITS.md).
 
@@ -758,7 +758,7 @@ the bench again and this page updated again.
 
 ## Related builds
 
-Other PLI Labs builds of DeepSeek-V4.1-Flash-1017 on V100 cards: [Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4) ·
+Other PLI Labs builds of DeepSeek-V4.1-Flash-1017 on V100 cards: [Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4/tree/7ccbffd782da9239582e56ce165b01593d6fe71e) ·
 [Volta Full NVFP4](https://github.com/ProprietaryLegal/Volta-Full-NVFP4-DeepSeek-V4.1-Flash-8xV100) ·
 [Volta sPLIt](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/tree/volta-split-1017). The Volta
 architecture and kernel research they stand on: [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research).

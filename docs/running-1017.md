@@ -1,7 +1,7 @@
 # How the 1017 build was run (history)
 
 This page describes the build of November 2026: DeepSeek-V4.1-Flash-1017, kit `PP3KIT11-over-cut`, twenty adopted lines, four slots. It is kept
-as a record and cannot be followed from this repository. To run the build of today, follow [../RUNNING.md](../RUNNING.md).
+as a record and cannot be followed from this repository. For the current build, see [Run it](../README.md#run-it).
 
 What follows is how we run the served build, the fifth release's serving set: kit `PP3KIT11-over-cut` with the twenty
 adopted lines, four slots, 175 W per card and a 1,452 MHz clock ceiling. It comes from
@@ -14,7 +14,7 @@ theirs, this page says what they do, so the step can be followed with your own s
 ## 1. The engine and the kit
 
 The engine is the one PLI Labs' eight-card builds serve, at commit `f20d155`: 1Cat-vLLM
-[#1277](https://github.com/1CatAI/1Cat-vLLM/pull/1277) with Volta sPLIt's patch series and Volta Max uPLIft's native
+[#1277](https://github.com/1CatAI/1CatRT/pull/1277) with Volta sPLIt's patch series and Volta Max uPLIft's native
 expert path. Give the twelve-card build its own source tree and venv (Python 3.12) under `<build>/engine/`, never shared
 with another server. Then apply a kit to both trees, while nothing serves from them. Kit 11, which serves, cannot be
 applied whole from this repository: the conversation store's modules, the compiled libraries and the `apply.sh` of

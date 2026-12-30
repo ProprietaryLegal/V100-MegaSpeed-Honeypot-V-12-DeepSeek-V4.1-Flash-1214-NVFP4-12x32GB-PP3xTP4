@@ -8,7 +8,7 @@ and dates were read on GitHub on 2026-11-17 (`gh pr list -R 1CatAI/1Cat-vLLM --a
 
 ## The one this build rests on
 
-**[#1031](https://github.com/1CatAI/1Cat-vLLM/pull/1031): "[Model][SM70] DeepSeek-V4.1-Flash on V100: PP3xTP4 (12
+**[#1031](https://github.com/1CatAI/1CatRT/pull/1031): "[Model][SM70] DeepSeek-V4.1-Flash on V100: PP3xTP4 (12
 GPUs, 256K) and PP2xTP4 (8 GPUs)".** PLI Labs (founder), opened 2026-10-07, open on 2026-11-17.
 
 It serves DeepSeek-V4.1-Flash from the official checkpoint on V100 cards: twelve cards as three pipeline stages of
@@ -42,9 +42,9 @@ in Volta sPLIt's `docs/upstream-contributions.md`).
 
 | PR | Author | State on 2026-11-17 | Title | For this build |
 |---|---|---|---|---|
-| [#1031](https://github.com/1CatAI/1Cat-vLLM/pull/1031) | PLI Labs (founder) | open (opened 2026-10-07) | [Model][SM70] DeepSeek-V4.1-Flash on V100: PP3xTP4 (12 GPUs, 256K) and PP2xTP4 (8 GPUs) | the layout and the cuts (above) |
-| [#1030](https://github.com/1CatAI/1Cat-vLLM/pull/1030) | PLI Labs (founder) | open (opened 2026-10-07) | [Kernel][SM70] Generalise the MXFP4 MoE geometry and add skinny split-K 4/6/9/12/18 | V4.1's expert geometry (384 experts, top-6; drafter 128, top-3) on the SM70 MXFP4 path; #1031 is stacked on it |
-| [#1021](https://github.com/1CatAI/1Cat-vLLM/pull/1021) | PLI Labs (founder) | **merged** 2026-11-16 (opened 2026-10-07) | [Kernel][SM70] Keep 32x32 UE8M0 block-FP8 dense weights in FP8 on Volta | the dense weights of the official checkpoint kept in FP8; not on this build's path (its non-expert tensors come from the GGUF) |
+| [#1031](https://github.com/1CatAI/1CatRT/pull/1031) | PLI Labs (founder) | open (opened 2026-10-07) | [Model][SM70] DeepSeek-V4.1-Flash on V100: PP3xTP4 (12 GPUs, 256K) and PP2xTP4 (8 GPUs) | the layout and the cuts (above) |
+| [#1030](https://github.com/1CatAI/1CatRT/pull/1030) | PLI Labs (founder) | open (opened 2026-10-07) | [Kernel][SM70] Generalise the MXFP4 MoE geometry and add skinny split-K 4/6/9/12/18 | V4.1's expert geometry (384 experts, top-6; drafter 128, top-3) on the SM70 MXFP4 path; #1031 is stacked on it |
+| [#1021](https://github.com/1CatAI/1CatRT/pull/1021) | PLI Labs (founder) | **merged** 2026-11-16 (opened 2026-10-07) | [Kernel][SM70] Keep 32x32 UE8M0 block-FP8 dense weights in FP8 on Volta | the dense weights of the official checkpoint kept in FP8; not on this build's path (its non-expert tensors come from the GGUF) |
 
 Kernels and measurements of #1021:
 [ProprietaryLegal/sm70-fp8-block32-kernels](https://huggingface.co/ProprietaryLegal/sm70-fp8-block32-kernels) (READ
@@ -57,27 +57,27 @@ standing profile was not checked for this document.
 
 | PR | State on 2026-11-17 | Title |
 |---|---|---|
-| [#1370](https://github.com/1CatAI/1Cat-vLLM/pull/1370) | open | [Model][SM70] DeepSeek-V4.1: PP2 x TP4 for the #1277 package (8 V100s) |
-| [#1371](https://github.com/1CatAI/1Cat-vLLM/pull/1371) | open | [Bugfix][V1][PP] Preserve synchronous speculative step ownership |
-| [#1372](https://github.com/1CatAI/1Cat-vLLM/pull/1372) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4] Tile live packed decode index scoring |
-| [#1373](https://github.com/1CatAI/1Cat-vLLM/pull/1373) | merged 2026-11-10 | [Perf][V1][PP] Retain persistent request rows across empty steps |
-| [#1374](https://github.com/1CatAI/1Cat-vLLM/pull/1374) | open | [Perf][SM70][DeepSeek-V4] Shard the DSpark main projection output rows |
-| [#1375](https://github.com/1CatAI/1Cat-vLLM/pull/1375) | merged 2026-11-16 | [Spec Decode][DeepSeek-V4.1] Coupled sampled DSpark drafts with keyed verification |
-| [#1376](https://github.com/1CatAI/1Cat-vLLM/pull/1376) | open | [Perf][DeepSeek-V4.1] Skip layers 21-39 in early prefill chunks (VLLM_V41_PREFILL_SKIP_ROWS) |
-| [#1377](https://github.com/1CatAI/1Cat-vLLM/pull/1377) | open | [Spec Decode][DeepSeek-V4.1] Coupled drafts and keyed verification on vocabulary shards |
-| [#1379](https://github.com/1CatAI/1Cat-vLLM/pull/1379) | open | [Model][MRV2][DeepSeek-V4.1] DeepSeek-V4.1 and its DSpark drafter on Model Runner V2 |
-| [#1381](https://github.com/1CatAI/1Cat-vLLM/pull/1381) | merged 2026-11-10 | [Bugfix][DeepSeek-V4.1] Restore packed KV bytes and reserve speculative rewind span |
-| [#1382](https://github.com/1CatAI/1Cat-vLLM/pull/1382) | merged 2026-11-10 | [Perf][SM70] Admit small aligned FP16 sum2 messages to the TP4 push all-reduce (VLLM_V41_SUM2_PUSH_ANY, default off) |
-| [#1383](https://github.com/1CatAI/1Cat-vLLM/pull/1383) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Build the routed-expert plan inside the q8 quantize launch (VLLM_V41_PLAN_FUSE, default off) |
-| [#1384](https://github.com/1CatAI/1Cat-vLLM/pull/1384) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Fast routed-expert decode kernels (VLLM_V41_EXPERT_FAST, default off) |
-| [#1385](https://github.com/1CatAI/1Cat-vLLM/pull/1385) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Instruction-diet routed-expert kernels (VLLM_V41_EXPERT_DIET, default off) |
-| [#1386](https://github.com/1CatAI/1Cat-vLLM/pull/1386) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Reduce decode index scores over the live prefix through an IPC bank (VLLM_V41_INDEX_REDUCE, default off) |
-| [#1387](https://github.com/1CatAI/1Cat-vLLM/pull/1387) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Compact-scheduled grouped prefill GEMM for IQ routed experts (VLLM_V41_PREFILL_IQ_GEMM, default off) |
-| [#1388](https://github.com/1CatAI/1Cat-vLLM/pull/1388) | open | [Model][SM70] DeepSeek-V4.1 indexer: fused SM70 prefill index scores (VLLM_V41_INDEX_FUSE, default off) |
-| [#1389](https://github.com/1CatAI/1Cat-vLLM/pull/1389) | open | [Perf][SM70] DeepSeek-V4.1 decode: fuse attention prep and post kernels (VLLM_V41_FUSE_ATTN_PREP/POST, default off) |
-| [#1390](https://github.com/1CatAI/1Cat-vLLM/pull/1390) | merged 2026-11-16 | [Perf][SM70] DeepSeek-V4.1 decode: dense GGUF mat-vec on a v41k dmv13_x kernel (VLLM_V41_DMV_X, default off) |
-| [#1380](https://github.com/1CatAI/1Cat-vLLM/pull/1380) | merged 2026-11-09 | [Docs] README: DeepSeek-V4.1-Flash-1017 on 8x V100 PP2 x TP4 (community result) |
-| [#1488](https://github.com/1CatAI/1Cat-vLLM/pull/1488) | merged 2026-11-16 (opened 2026-11-11) | [Docs] README: DeepSeek-V4.1-Flash-1017 NVFP4 hot experts on 8x V100 PP2 x TP4 (community result) |
+| [#1370](https://github.com/1CatAI/1CatRT/pull/1370) | open | [Model][SM70] DeepSeek-V4.1: PP2 x TP4 for the #1277 package (8 V100s) |
+| [#1371](https://github.com/1CatAI/1CatRT/pull/1371) | open | [Bugfix][V1][PP] Preserve synchronous speculative step ownership |
+| [#1372](https://github.com/1CatAI/1CatRT/pull/1372) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4] Tile live packed decode index scoring |
+| [#1373](https://github.com/1CatAI/1CatRT/pull/1373) | merged 2026-11-10 | [Perf][V1][PP] Retain persistent request rows across empty steps |
+| [#1374](https://github.com/1CatAI/1CatRT/pull/1374) | open | [Perf][SM70][DeepSeek-V4] Shard the DSpark main projection output rows |
+| [#1375](https://github.com/1CatAI/1CatRT/pull/1375) | merged 2026-11-16 | [Spec Decode][DeepSeek-V4.1] Coupled sampled DSpark drafts with keyed verification |
+| [#1376](https://github.com/1CatAI/1CatRT/pull/1376) | open | [Perf][DeepSeek-V4.1] Skip layers 21-39 in early prefill chunks (VLLM_V41_PREFILL_SKIP_ROWS) |
+| [#1377](https://github.com/1CatAI/1CatRT/pull/1377) | open | [Spec Decode][DeepSeek-V4.1] Coupled drafts and keyed verification on vocabulary shards |
+| [#1379](https://github.com/1CatAI/1CatRT/pull/1379) | open | [Model][MRV2][DeepSeek-V4.1] DeepSeek-V4.1 and its DSpark drafter on Model Runner V2 |
+| [#1381](https://github.com/1CatAI/1CatRT/pull/1381) | merged 2026-11-10 | [Bugfix][DeepSeek-V4.1] Restore packed KV bytes and reserve speculative rewind span |
+| [#1382](https://github.com/1CatAI/1CatRT/pull/1382) | merged 2026-11-10 | [Perf][SM70] Admit small aligned FP16 sum2 messages to the TP4 push all-reduce (VLLM_V41_SUM2_PUSH_ANY, default off) |
+| [#1383](https://github.com/1CatAI/1CatRT/pull/1383) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Build the routed-expert plan inside the q8 quantize launch (VLLM_V41_PLAN_FUSE, default off) |
+| [#1384](https://github.com/1CatAI/1CatRT/pull/1384) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Fast routed-expert decode kernels (VLLM_V41_EXPERT_FAST, default off) |
+| [#1385](https://github.com/1CatAI/1CatRT/pull/1385) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Instruction-diet routed-expert kernels (VLLM_V41_EXPERT_DIET, default off) |
+| [#1386](https://github.com/1CatAI/1CatRT/pull/1386) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Reduce decode index scores over the live prefix through an IPC bank (VLLM_V41_INDEX_REDUCE, default off) |
+| [#1387](https://github.com/1CatAI/1CatRT/pull/1387) | merged 2026-11-16 | [Perf][SM70][DeepSeek-V4.1] Compact-scheduled grouped prefill GEMM for IQ routed experts (VLLM_V41_PREFILL_IQ_GEMM, default off) |
+| [#1388](https://github.com/1CatAI/1CatRT/pull/1388) | open | [Model][SM70] DeepSeek-V4.1 indexer: fused SM70 prefill index scores (VLLM_V41_INDEX_FUSE, default off) |
+| [#1389](https://github.com/1CatAI/1CatRT/pull/1389) | open | [Perf][SM70] DeepSeek-V4.1 decode: fuse attention prep and post kernels (VLLM_V41_FUSE_ATTN_PREP/POST, default off) |
+| [#1390](https://github.com/1CatAI/1CatRT/pull/1390) | merged 2026-11-16 | [Perf][SM70] DeepSeek-V4.1 decode: dense GGUF mat-vec on a v41k dmv13_x kernel (VLLM_V41_DMV_X, default off) |
+| [#1380](https://github.com/1CatAI/1CatRT/pull/1380) | merged 2026-11-09 | [Docs] README: DeepSeek-V4.1-Flash-1017 on 8x V100 PP2 x TP4 (community result) |
+| [#1488](https://github.com/1CatAI/1CatRT/pull/1488) | merged 2026-11-16 (opened 2026-11-11) | [Docs] README: DeepSeek-V4.1-Flash-1017 NVFP4 hot experts on 8x V100 PP2 x TP4 (community result) |
 
 All of these are from the ProprietaryLegal account. Titles as GitHub shows them on 2026-11-17.
 
@@ -85,9 +85,9 @@ All of these are from the ProprietaryLegal account. Titles as GitHub shows them 
 
 | PR | Author | State | Title |
 |---|---|---|---|
-| [#651](https://github.com/1CatAI/1Cat-vLLM/pull/651) | ProprietaryLegal | merged 2026-09-26 (opened 2026-09-17) | [Model][SM70] Accept DFlash embed replica across split load_weights calls |
-| [#100](https://github.com/1CatAI/1Cat-vLLM/pull/100) | PLI Labs (founder) | closed, not merged (opened 2026-07-10) | Fix GPTQ/compressed-tensors WNA16 on sm_70 (V100): auto-detect Volta Marlin, actionable errors (#87, #94) |
-| [#96](https://github.com/1CatAI/1Cat-vLLM/pull/96) | PLI Labs (founder) | closed, not merged (opened 2026-07-03) | sm70/V100: fail loudly when torch<2.10 skips _C_stable_libtorch; tolerate UUID-form CUDA_VISIBLE_DEVICES; add sm_70 build guide |
+| [#651](https://github.com/1CatAI/1CatRT/pull/651) | ProprietaryLegal | merged 2026-09-26 (opened 2026-09-17) | [Model][SM70] Accept DFlash embed replica across split load_weights calls |
+| [#100](https://github.com/1CatAI/1CatRT/pull/100) | PLI Labs (founder) | closed, not merged (opened 2026-07-10) | Fix GPTQ/compressed-tensors WNA16 on sm_70 (V100): auto-detect Volta Marlin, actionable errors (#87, #94) |
+| [#96](https://github.com/1CatAI/1CatRT/pull/96) | PLI Labs (founder) | closed, not merged (opened 2026-07-03) | sm70/V100: fail loudly when torch<2.10 skips _C_stable_libtorch; tolerate UUID-form CUDA_VISIBLE_DEVICES; add sm_70 build guide |
 
 ## In this repository, not offered upstream
 

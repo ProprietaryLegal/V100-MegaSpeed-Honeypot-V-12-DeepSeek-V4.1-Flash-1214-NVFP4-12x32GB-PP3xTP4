@@ -79,7 +79,7 @@ The 48-case benchmark of that day (its figures are replaced by those of December
 
 ## 2026-12-26: the model can be downloaded ready
 
-- The converted model, 415 GB, is on [Hugging Face](https://huggingface.co/ProprietaryLegal/Volta-12X-AmPLIfy-DeepSeek-V4.1-Flash-1214-NVFP4-12xV100-SXM2-PP3xTP4). `scripts/install.sh`
+- The converted model, 415 GB, is on [Hugging Face](https://huggingface.co/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4). `scripts/install.sh`
   now downloads it with `scripts/model.sh` and checks every file against [`config/model.txt`](config/model.txt). That saves the checkpoint, the conversion and 429 GB of drive space.
 - `scripts/install.sh --convert` makes the same files from the checkpoint, as before.
 - The README now says what the files hold: the experts are stored as MXFP4, with exactly the values of the NVFP4 pack they come from.
