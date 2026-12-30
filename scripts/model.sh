@@ -8,7 +8,7 @@ if ! [ -f "$MODEL_DIR/complete" ] || [ -n "$(lacking)" ]; then
   fetch_list "$ROOT/config/model.txt" "$MODEL_DIR" "the model"
   # The engine looks for a second file of experts for each layer and card, those kept off the cards. Here all are on the cards: they are empty.
   mkdir -p "$MODEL_DIR/experts"
-  for layer in $(seq -w 0 39); do for card in 0 1 2 3; do : > "$MODEL_DIR/experts/L$layer-r$card-cold.bin"; done; done
+  for layer in $(seq -w 0 39); do for card in 0 1 2 3; do cold=$MODEL_DIR/experts/L$layer-r$card-cold.bin; [ -e "$cold" ] || : > "$cold"; done; done
   touch "$MODEL_DIR/complete"
 fi
 say "the model is ready: $MODEL_DIR. Next: scripts/start.sh"
