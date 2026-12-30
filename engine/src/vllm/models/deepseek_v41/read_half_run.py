@@ -27,6 +27,7 @@ from torch import Tensor, nn
 
 from vllm.distributed.communication_op import tensor_model_parallel_all_gather
 from vllm.model_executor.kernels import v41_index_push
+from vllm.model_executor.kernels.v41_wait import WAIT_SECONDS
 
 from . import prompt_cache, read_half, run_ahead
 from .attention_ops import WINDOW_RING, insert_window_ring
@@ -69,7 +70,6 @@ if (C_ROW, I_ROW, WINDOW_RING) != (
 _T = TypeVar("_T")
 _Module = TypeVar("_Module", bound=nn.Module)
 _LINE: Final = 256
-WAIT_SECONDS: Final = 120
 Question = tuple[int, int]  # a chunk's first row, a layer
 
 
