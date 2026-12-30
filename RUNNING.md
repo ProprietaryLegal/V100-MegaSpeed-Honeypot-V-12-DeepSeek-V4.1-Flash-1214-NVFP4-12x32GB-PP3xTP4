@@ -3,7 +3,7 @@
 Before the December 30, 2026 fix, slow Engram reads could trip a 60-second timer and stop 1Cat-vLLM with Xid 43.
 Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(changed kernels built and CPU tests run, no fresh install or twelve-card run)*
 
-If you see “timed out waiting for a reply”, a step exceeded the server’s own limit (300 seconds by default), so move the model to an NVMe drive or increase `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS` in `config/engine.env`.
+“Timed out waiting for a reply” means a step exceeded the server’s limit (900 seconds, `config/engine.env`). Move the model to an NVMe drive or increase `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS` there.
 
 For DeepSeek text, [run version 4 of our own engine](README.md#run-it) with DeepSeek’s checkpoint. This page covers the text-only package on 1Cat-vLLM.
 
