@@ -3,6 +3,11 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2026-12-30 · Slow Engram reads on 1Cat-vLLM
+
+A slow Engram read could stop the cards with Xid 43 after 60 seconds, so the cards now wait beyond the server’s step limit.
+Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(changed kernels built and CPU tests run, no fresh install or twelve-card run)*
+
 ## 2026-12-30 · Version 4 of the V100 Megaspeed Honeypot engine
 
 Version 4 accepts text only for DeepSeek. We tested it on four, eight and twelve cards. `scripts/deepseek.sh` makes the twelve-card text pack from DeepSeek’s own checkpoint. [How to run it](README.md#run-it). We measured speed and accuracy on our own engine on December 29, before version 4.
