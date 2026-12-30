@@ -153,7 +153,7 @@ __device__ __forceinline__ void multiply(const Keys& a, int block, int n) {
 }
 
 // The layer's last block: the three taps' sum, the other cards' outputs, then thread t takes output t of every row: norm, rotation, round trip.
-__device__ __forceinline__ void finish(const Keys& a, const Books& b, int kept, int layer) {
+__device__ __forceinline__ void finish(const Keys& a, const Books& b, int kept, int layer, long long patience) {
   constexpr int Turning = KeyDim - 64, Packets = Own / 4;  // the last 32 pairs of a key are rotated; a row's packets of a card
   __shared__ __align__(16) float whole[Checked][KeyDim];
   __shared__ float every[Checked][Warps];
@@ -174,7 +174,7 @@ __device__ __forceinline__ void finish(const Keys& a, const Books& b, int kept, 
       if (k != a.rank) put_packet(&a.box[k]->part[epoch][layer][a.rank][t], own);
 #pragma unroll 1
     for (int k = 0; k < Cards; ++k)
-      reinterpret_cast<uint4*>(whole[r])[k * Packets + p] = k == a.rank ? own : take_packet(&a.box[a.rank]->part[epoch][layer][k][t], own, "the keys: another card's part");
+      reinterpret_cast<uint4*>(whole[r])[k * Packets + p] = k == a.rank ? own : take_packet(&a.box[a.rank]->part[epoch][layer][k][t], own, "the keys: another card's part", patience);
   }
   if (warp < n) {
     const int64_t position = b.positions[warp];
@@ -245,9 +245,9 @@ __device__ __forceinline__ bool comes_last(int* arrived, int all) {
   return true;
 }
 
-__device__ __forceinline__ void keys(const Keys& a, const Start& s, const Books& b, int block) {
+__device__ __forceinline__ void keys(const Keys& a, const Start& s, const Books& b, int block, long long patience) {
   multiply(a, block, b.rows);
-  if (comes_last(a.arrived + block / KeyParts, KeyParts)) finish(a, b, *s.kept, block / KeyParts);
+  if (comes_last(a.arrived + block / KeyParts, KeyParts)) finish(a, b, *s.kept, block / KeyParts, patience);
 }
 
 // ---- start: settle.cu's sums in settle.cu's order, for one row whose four streams are all the embedding. A warp has 64 columns and six of the 24 rows of `fn`.
@@ -325,11 +325,11 @@ __device__ __forceinline__ void start(const Start& a, int block) {
   if (!t) *a.anchor = given, *a.key = a.key_is, *a.temperature = a.temperature_is, *a.bank = a.bank_is;
 }
 
-__global__ void __launch_bounds__(Threads, 1) round_kernel(const __grid_constant__ Round a) {
+__global__ void __launch_bounds__(Threads, 1) round_kernel(const __grid_constant__ Round a, long long patience) {
   const int block = blockIdx.x;
   if (block < StartBlocks) start(a.start, block);
   else if (block == BookBlock) keep_books(a.start, a.books);
-  else keys(a.keys, a.start, a.books, block - FirstKeyBlock);
+  else keys(a.keys, a.start, a.books, block - FirstKeyBlock, patience);
 }
 }  // namespace
 
@@ -347,6 +347,6 @@ extern "C" int draft5_share(void* base, void* handle) { return cudaIpcGetMemHand
 extern "C" int draft5_round(const Round* a, int whole, cudaStream_t stream) {
   if (whole && (a->books.rows < 1 || a->books.rows > Checked)) return cudaErrorInvalidValue;
   const int blocks = whole ? FirstKeyBlock + KeyBlocks : StartBlocks;
-  round_kernel<<<blocks, Threads, 0, stream>>>(*a);
+  round_kernel<<<blocks, Threads, 0, stream>>>(*a, v41_wait::cycles());
   return cudaGetLastError();
 }

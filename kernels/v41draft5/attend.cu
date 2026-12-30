@@ -62,13 +62,13 @@ union Room {  // the scores come after the second multiply and are gone before t
 static_assert(sizeof(Room) <= 48 << 10);
 
 // Every block has come this far, and what each wrote is there for all.
-__device__ __forceinline__ void all_here(const Attend& a) {
+__device__ __forceinline__ void all_here(const Attend& a, long long patience) {
   __threadfence();
   __syncthreads();
   if (!threadIdx.x) {
     const unsigned until = (atomicAdd(a.arrived, 1u) / Blocks + 1u) * Blocks;
     unsigned seen;
-    for (const long long since = now(); int((seen = *static_cast<volatile unsigned*>(a.arrived)) - until) < 0;) look(since, "attention: the launch's other blocks", seen);
+    for (const long long since = now(); int((seen = *static_cast<volatile unsigned*>(a.arrived)) - until) < 0;) look(since, patience, "attention: the launch's other blocks", seen);
     __threadfence();
   }
   __syncthreads();
@@ -413,7 +413,7 @@ __device__ __forceinline__ void foresee(const Attend& a) {
   }
 }
 
-__global__ void __launch_bounds__(Threads, 1) attend_kernel(const __grid_constant__ Attend a) {
+__global__ void __launch_bounds__(Threads, 1) attend_kernel(const __grid_constant__ Attend a, long long patience) {
   __shared__ __align__(16) Room room;
 #pragma unroll 1
   for (int p = 0; p < 4; ++p) {
@@ -421,18 +421,18 @@ __global__ void __launch_bounds__(Threads, 1) attend_kernel(const __grid_constan
     if (p == 1) prepare(a, room);
     if (p == 2) {
       if (blockIdx.x < Seekers) score(a, room.scores);
-      all_here(a);
+      all_here(a, patience);
       if (blockIdx.x < Seekers) answer(a, room.scores);
-      all_here(a);
+      all_here(a, patience);
     }
     multiply(a, room.sums, p);
-    if (p < 3) all_here(a);
+    if (p < 3) all_here(a, patience);
   }
 }
 }  // namespace
 
 extern "C" long long draft5_attend_size() { return sizeof(Attend); }
 extern "C" int draft5_attend(const Attend* a, cudaStream_t stream) {
-  attend_kernel<<<Blocks, Threads, 0, stream>>>(*a);
+  attend_kernel<<<Blocks, Threads, 0, stream>>>(*a, v41_wait::cycles());
   return cudaGetLastError();
 }

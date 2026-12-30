@@ -226,7 +226,7 @@ struct Room {
 };
 static_assert(sizeof(Room) <= 96 << 10, "a unit's shared memory");
 
-__global__ void __launch_bounds__(Words, 1) guess_kernel(const __grid_constant__ Guess a) {
+__global__ void __launch_bounds__(Words, 1) guess_kernel(const __grid_constant__ Guess a, long long patience) {
   ROOM(Room, m);
   const int t = threadIdx.x, warp = t >> 5, lane = t & 31, b = blockIdx.x, blocks = gridDim.x;
   const int v = t * blocks + b;
@@ -404,8 +404,8 @@ __global__ void __launch_bounds__(Words, 1) guess_kernel(const __grid_constant__
         const uint4 none = make_uint4(__float_as_uint(Low), uint32_t(NoId), turn, uint32_t(Rows));  // what a test on one card has from the other three
         uint4 w = get_packet(from);
         for (const long long since = now(); w.z != turn; w = get_packet(from)) {
-          if (t / blocks == a.rank) look(since, "a guess: a block of this card", w.z);
-          else look(since, "a guess: a block of another card", w.z, from, none);
+          if (t / blocks == a.rank) look(since, patience, "a guess: a block of this card", w.z);
+          else look(since, patience, "a guess: a block of another card", w.z, from, none);
         }
         best = {__uint_as_float(w.x), int(w.y)}, worth_of = w.w;
       }
@@ -448,6 +448,6 @@ extern "C" int draft5_look(const Look* a, cudaStream_t stream) {
 extern "C" int draft5_guess(const Guess* a, cudaStream_t stream) {
   const int blocks = (a->count + Words - 1) / Words;
   if (blocks > MostBlocks) return cudaErrorInvalidValue;
-  guess_kernel<<<blocks, Words, sizeof(Room), stream>>>(*a);
+  guess_kernel<<<blocks, Words, sizeof(Room), stream>>>(*a, v41_wait::cycles());
   return cudaGetLastError();
 }

@@ -24,19 +24,17 @@ __device__ __forceinline__ uint4 get_packet(const uint4* from) {
   return v;
 }
 
-// No wait is endless. After half a minute the launch ends in a fault, which ends the server. CUDA then prints the wait's name, the block and the thread,
-// and in the place of a line number what the thread still saw.
-constexpr long long Patience = 46'000'000'000ll;  // cycles: 30 s
+// CUDA reports the wait, block, thread and last observed value if the server guard expires.
 __device__ __forceinline__ long long now() { return clock64(); }
-__device__ __forceinline__ void look(long long since, const char* wait, uint32_t seen) {
-  if (clock64() - since > Patience) __assert_fail(wait, "v41draft5", seen, "waited 30 s");
+__device__ __forceinline__ void look(long long since, long long patience, const char* wait, uint32_t seen) {
+  if (clock64() - since > patience) __assert_fail(wait, "v41draft5", seen, "peer wait expired");
 }
 // The same while a packet of another card is awaited.
-__device__ __forceinline__ void look(long long since, const char* wait, uint32_t seen, [[maybe_unused]] uint4* from, [[maybe_unused]] uint4 own) {
+__device__ __forceinline__ void look(long long since, long long patience, const char* wait, uint32_t seen, [[maybe_unused]] uint4* from, [[maybe_unused]] uint4 own) {
 #ifdef ONE_CARD
   put_packet(from, own);
 #endif
-  look(since, wait, seen);
+  look(since, patience, wait, seen);
 }
 
 // Brings the 32 bytes of an address into the unit's own cache; nobody waits for them here.

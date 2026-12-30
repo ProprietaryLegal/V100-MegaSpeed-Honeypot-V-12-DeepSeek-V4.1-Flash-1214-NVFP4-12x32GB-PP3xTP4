@@ -241,7 +241,7 @@ constexpr int CardsNeeded = 4;
 #endif
 // A look at another card or block: let the others run, and sleep if it takes them long; two minutes without an answer end the test.
 inline long long now() { return std::chrono::steady_clock::now().time_since_epoch() / std::chrono::nanoseconds(1); }
-inline void look(long long since, const char* wait, uint32_t seen) {
+inline void look(long long since, [[maybe_unused]] long long patience, const char* wait, uint32_t seen) {
   static thread_local unsigned looks = 0;
   if (++looks % 64) return;
   const long long waited = now() - since;
@@ -257,11 +257,11 @@ inline uint4 get_packet(const uint4* from) {
   asm volatile("vmovdqa %1, %0" : "=x"(v) : "m"(*from) : "memory");
   return std::bit_cast<uint4>(v);
 }
-inline void look(long long since, const char* wait, uint32_t seen, [[maybe_unused]] uint4* from, [[maybe_unused]] uint4 own) {
+inline void look(long long since, [[maybe_unused]] long long patience, const char* wait, uint32_t seen, [[maybe_unused]] uint4* from, [[maybe_unused]] uint4 own) {
 #ifdef ONE_CARD
   put_packet(from, own);
 #endif
-  look(since, wait, seen);
+  look(since, patience, wait, seen);
 }
 
 // A tensor-core step, each entry's four products added exactly and rounded once into the FP32 sum.

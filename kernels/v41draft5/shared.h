@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What two or more of the drafter's kernels do alike.
 #pragma once
+#include "../v41_wait.h"
 #include <card.h>  // or on_cpu/card.h: the build says which
 
 constexpr int Cards = 4, Hidden = 5120, Rows = 5, Heads = 16, KeyDim = 512, Context = 128, Inner = 576;  // of the drafter; Rows: a round's guesses
@@ -71,9 +72,9 @@ __device__ __forceinline__ float two_to(int e) { return __uint_as_float(uint32_t
 __device__ __forceinline__ uint32_t mark(uint32_t w) { return w == Nothing ? w ^ 1u : w; }
 __device__ __forceinline__ bool absent(uint4 v) { return v.x == Nothing || v.y == Nothing || v.z == Nothing || v.w == Nothing; }
 // Another card's packet, taken out of this card's box: the place is empty for the round after next.
-__device__ __forceinline__ uint4 take_packet(uint4* from, uint4 own, const char* wait) {
+__device__ __forceinline__ uint4 take_packet(uint4* from, uint4 own, const char* wait, long long patience) {
   uint4 w = get_packet(from);
-  for (const long long since = now(); absent(w); w = get_packet(from)) look(since, wait, w.x, from, own);
+  for (const long long since = now(); absent(w); w = get_packet(from)) look(since, patience, wait, w.x, from, own);
   put_packet(from, make_uint4(Nothing, Nothing, Nothing, Nothing));
   return w;
 }

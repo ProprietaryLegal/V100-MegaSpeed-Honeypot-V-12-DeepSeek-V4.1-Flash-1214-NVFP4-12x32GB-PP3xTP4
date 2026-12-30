@@ -59,7 +59,7 @@ __device__ __forceinline__ uint4 experts(const Settle& a, int r, int packet) {
   return make_uint4(__float_as_uint(v[0]), __float_as_uint(v[1]), __float_as_uint(v[2]), __float_as_uint(v[3]));
 }
 
-__global__ void __launch_bounds__(Threads, 1) settle_kernel(const __grid_constant__ Settle a) {
+__global__ void __launch_bounds__(Threads, 1) settle_kernel(const __grid_constant__ Settle a, long long patience) {
   __shared__ float sum[Rows][Cols];
   __shared__ __align__(16) float part[2][Kinds];
   __shared__ float whole[Kinds];
@@ -108,7 +108,7 @@ __global__ void __launch_bounds__(Threads, 1) settle_kernel(const __grid_constan
       float v[8] = {};
 #pragma unroll 1
       for (int k = 0; k < Cards; ++k) {
-        const uint4 w = k == a.rank ? own : take_packet(&a.box[a.rank]->data[epoch][k][slot], own, "settling: another card's part");
+        const uint4 w = k == a.rank ? own : take_packet(&a.box[a.rank]->data[epoch][k][slot], own, "settling: another card's part", patience);
         const uint32_t bits[4] = {w.x, w.y, w.z, w.w};
 #pragma unroll
         for (int q = 0; q < 4; ++q) {
@@ -178,7 +178,7 @@ __global__ void __launch_bounds__(Threads, 1) settle_kernel(const __grid_constan
     ticket = atomicInc(a.arrived, 2 * Blocks - 1);
     const bool low = ticket < Blocks;
     unsigned seen;
-    for (const long long since = now(); ((seen = *static_cast<volatile unsigned*>(a.arrived)) < Blocks) == low;) look(since, "settling: the launch's other blocks", seen);
+    for (const long long since = now(); ((seen = *static_cast<volatile unsigned*>(a.arrived)) < Blocks) == low;) look(since, patience, "settling: the launch's other blocks", seen);
     __threadfence();
   }
   __syncthreads();
@@ -210,6 +210,6 @@ __global__ void __launch_bounds__(Threads, 1) settle_kernel(const __grid_constan
 
 extern "C" long long draft5_settle_size(int which) { return which ? sizeof(Settle) : sizeof(Mailbox); }
 extern "C" int draft5_settle(const Settle* a, cudaStream_t stream) {
-  settle_kernel<<<Blocks, Threads, 0, stream>>>(*a);
+  settle_kernel<<<Blocks, Threads, 0, stream>>>(*a, v41_wait::cycles());
   return cudaGetLastError();
 }
