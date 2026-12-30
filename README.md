@@ -69,8 +69,8 @@ GSM8K is all 1,319 questions, 8-shot, strict match. [How they were run](https://
 
 ## The package on 1Cat-vLLM
 
-Before the December 30, 2026 fix, slow Engram reads could trip a 60-second timer and stop 1Cat-vLLM with Xid 43.
-Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(changed kernels built and CPU tests run, no fresh install or twelve-card run)*
+**December 30, 2026 update.** A long prompt could stop 1Cat-vLLM with Xid 43 when the drive was slow to read the n-gram tables.
+Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh`. *(CPU tests only, no twelve-card run)*
 
 This is the build as we released it on December 28, 2026, on 1CatAI's engine. This section describes that package, its settings and its own measurements.
 
