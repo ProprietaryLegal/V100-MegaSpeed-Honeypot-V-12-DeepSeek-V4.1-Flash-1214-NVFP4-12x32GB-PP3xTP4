@@ -1,7 +1,7 @@
 # Running the package on 1Cat-vLLM
 
 Before the December 30, 2026 fix, slow Engram reads could trip a 60-second timer and stop 1Cat-vLLM with Xid 43.
-Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(changed kernels built and CPU tests run, no fresh install or twelve-card run)*
+Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(this build's own changed kernels tested on a board of four cards, CPU tests run, no fresh install or twelve-card run)*
 
 “Timed out waiting for a reply” means a step exceeded the server’s limit (900 seconds, `config/engine.env`). Move the model to an NVMe drive or increase `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS` there.
 

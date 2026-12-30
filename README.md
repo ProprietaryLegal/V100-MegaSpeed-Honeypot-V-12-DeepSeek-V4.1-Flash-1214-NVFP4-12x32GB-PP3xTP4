@@ -4,7 +4,7 @@
 
 Built by **Nick Mermiges, Esq.**, founder of [PLI Labs](https://proprietarylegal.ai/labs.html) · [proprietarylegal.ai](https://proprietarylegal.ai)
 
-The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-4-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-4x32GB-TP4), [V-8](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4), V-12. Until December 28, 2026 this build was called **Volta 12X AmPLIfy**. Old links lead here, on Hugging Face too.
+The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-4-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-4x32GB-TP4), [V-8](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4), [V-8 FP](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-FP-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-8x32GB-PP2xTP4) (eight cards and memory, every expert in full), V-12. Until December 28, 2026 this build was called **Volta 12X AmPLIfy**. Old links lead here, on Hugging Face too.
 
 **Since December 29, 2026 this build runs on our own engine**, the [V100 Megaspeed Honeypot engine](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine): one program in Rust with CUDA kernels for the V100, and no Python while it serves. It runs DeepSeek-V4.1-Flash-1214 on three boards of four cards, with all 15,360 routed experts in card memory as DeepSeek published them, DeepSeek's own drafter, and the OpenAI and Anthropic APIs. Attention and the shared experts are rounded to 8 and 5 bits. The [earlier version](#the-package-on-1cat-vllm), on 1CatAI's engine, stays below with its own figures.
 
@@ -70,7 +70,7 @@ GSM8K is all 1,319 questions, 8-shot, strict match. [How they were run](https://
 ## The package on 1Cat-vLLM
 
 **December 30, 2026 update.** A long prompt could stop 1Cat-vLLM with Xid 43 when the drive was slow to read the n-gram tables.
-Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh`. *(CPU tests only, no twelve-card run)*
+Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh`. *(its changed kernels tested on four cards, no twelve-card run)*
 
 This is the build as we released it on December 28, 2026, on 1CatAI's engine. This section describes that package, its settings and its own measurements.
 
@@ -285,7 +285,7 @@ The saved-chat store ignores `cache_salt`. Use separate server processes and sto
 ## Related builds and research
 
 Earlier builds, for DeepSeek's October model (1017) and superseded:
-[Volta Max uPLIft](https://github.com/ProprietaryLegal/Volta-Max-uPLIft-FP4-DeepSeek-V4.1-Flash-1017-NVFP4-8xV100-SXM2-PP2xTP4/tree/7ccbffd782da9239582e56ce165b01593d6fe71e) ·
+[Volta Max uPLIft](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-FP-DeepSeek-V4.1-Flash-1214-NVFP4-RAM-8x32GB-PP2xTP4/tree/7ccbffd782da9239582e56ce165b01593d6fe71e) ·
 [Volta Full NVFP4](https://github.com/ProprietaryLegal/Volta-Full-NVFP4-DeepSeek-V4.1-Flash-8xV100) ·
 [Volta sPLIt](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-8-DeepSeek-V4.1-Flash-1214-EXL3-8x32GB-PP2xTP4/tree/volta-split-1017).
 Research: [volta-v100-research](https://github.com/ProprietaryLegal/volta-v100-research)

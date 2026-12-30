@@ -6,7 +6,7 @@ What changed in the build, newest first. One entry per window and per decision. 
 ## 2026-12-30 · Slow Engram reads on 1Cat-vLLM
 
 A slow Engram read could stop the cards with Xid 43 after 60 seconds, so the cards now wait beyond the server’s step limit.
-Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(changed kernels built and CPU tests run, no fresh install or twelve-card run)*
+Run `git pull`, `scripts/stop.sh`, then `scripts/install.sh` to update. *(this build's own changed kernels tested on a board of four cards, CPU tests run, no fresh install or twelve-card run)*
 
 ## 2026-12-30 · Version 4 of the V100 Megaspeed Honeypot engine
 
