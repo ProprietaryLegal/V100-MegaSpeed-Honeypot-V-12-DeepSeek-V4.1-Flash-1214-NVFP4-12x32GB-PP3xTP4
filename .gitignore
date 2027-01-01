@@ -1,14 +1,1 @@
-# What the scripts make in this folder.
-/build/
-/models/
-/store/
-/config/settings.env
-__pycache__/
-*.pyc
-# Never in this repository: weights, compiled libraries, captures.
-*.safetensors
-*.gguf
-*.so
-*.whl
-/logs/
-/private/
+engine/
