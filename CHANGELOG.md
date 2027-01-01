@@ -3,6 +3,10 @@
 What changed in the build, newest first. One entry per window and per decision. Times are UTC. The figures are in
 [docs/measurements.md](docs/measurements.md); the story is in [docs/history.md](docs/history.md).
 
+## 2027-01-01 · Version 5.1 of the V100 Megaspeed Honeypot engine: faster reading, faster writing, several people at once
+
+At 128K one chat reads 16,474 tokens a second (15,239 before) and writes 373 on code (360); three chats together write 967 (916), eight of 32K 1,340 (999). New packs give the three boards 14, 15 and 11 layers instead of 14, 14 and 12. Both gave the same ten answers in our test. One chat runs about equally fast on both; three to eight chats writing together are 2 to 5 % faster on the new one. A pack from before goes on working. [Release notes](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/releases/tag/v5.1)
+
 ## 2026-12-30 · Slow Engram reads on 1Cat-vLLM
 
 A slow Engram read could stop the cards with Xid 43 after 60 seconds, so the cards now wait beyond the server’s step limit.

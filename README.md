@@ -1,6 +1,6 @@
 # V100 Megaspeed Honeypot V-12: DeepSeek-V4.1-Flash-1214 on twelve V100-SXM2 32 GB cards, all routed experts in 4 bits on the cards (PP3 x TP4)
 
-![V100 Megaspeed Honeypot V-12, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 15,239 tokens a second, writes 360 on code in one chat and 916 in three, and begins to answer a next turn after 0.35 seconds](docs/img/banner.png)
+![V100 Megaspeed Honeypot V-12, DeepSeek V4.1 Flash on twelve V100s: at 128K it reads 16,474 tokens a second, writes 373 on code in one chat; eight chats of 32K together write 1,340; it begins to answer a next turn after 0.33 seconds](docs/img/banner.png)
 
 Built by **Nick Mermiges, Esq.**, founder of [PLI Labs](https://proprietarylegal.ai/labs.html) · [proprietarylegal.ai](https://proprietarylegal.ai)
 
@@ -10,7 +10,7 @@ The number is the number of cards: [V-4](https://github.com/ProprietaryLegal/V10
 
 ## Run it
 
-Version 4 accepts text only for DeepSeek. We tested it on four, eight and twelve cards. `scripts/deepseek.sh` makes the twelve-card text pack from DeepSeek’s own checkpoint.
+`scripts/deepseek.sh` makes the twelve-card pack from DeepSeek’s own checkpoint and serves text. With `PICTURES=1` before the command it [reads pictures too](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-pictures.md).
 
 ```bash
 git clone https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine.git honeypot
@@ -19,36 +19,38 @@ read -r -a cards -p "Enter twelve space-separated nvidia-smi indices, four per N
 scripts/deepseek.sh "${cards[@]}"
 ```
 
+**A pack from before version 5.1 goes on working.** New packs give the three boards 14, 15 and 11 layers instead of 14, 14 and 12. Both gave the same ten answers in our test. One chat runs about equally fast on both; three to eight chats writing together are 2 to 5 % faster on the new one. [How to change an old pack](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/crates/deepseek/README.md#a-twelve-card-pack-from-before-version-51).
+
 The script builds the engine, fetches DeepSeek's weights (510 GB), checks every file, packs them for the cards and starts the server on 127.0.0.1:8000. It needs twelve V100-SXM2 32 GB on three NVLink boards of four, the CUDA 12.8 toolkit, g++ 13, Rust with `rustup`, Python 3.9 or later for packing and 1.1 TB of drive space. Check the [driver and memory requirements](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine#run-it) before starting. Port, number of chats and their length are [settings at the top of the script](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/scripts/deepseek.sh).
 
-**What was tried.** On December 29 we cloned the engine afresh, built it and started it with this script on our twelve cards. It answered over both APIs, held a Claude Code session, stopped cleanly, and no card reported an error. The 510 GB download and the full packing have not been tried with this script yet: the packed files were there already.
+**What was tried.** On December 29 we cloned the engine afresh, built it and started it with this script on our twelve cards. It answered over both APIs, held a Claude Code session, stopped cleanly, and no card reported an error. On January 1, 2027 we made the whole pack anew from DeepSeek's published files with the packer of version 5.1: its weights are those of the pack our figures were taken with, checksum by checksum. Only the 510 GB download has not been tried with this script.
 
 ## Speed
 
-We measured these speeds on December 29, before version 4.
+Measured on January 1, 2027 with [version 5.1](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/releases/tag/v5.1) of the engine.
 
-A prompt of 128K tokens is read at **15,239 tokens/s**: the answer begins after 8.6 seconds. One chat of that length then writes **360 tokens/s of code or 213 of prose**; three together write 916 and 561. A next turn with 1,024 new tokens begins to answer after **0.35 seconds**. [Every figure](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md).
+A prompt of 128K tokens is read at **16,474 tokens/s**: the answer begins after 8.0 seconds. One chat of that length then writes **373 tokens/s of code or 222 of prose**; three together write 967 and 608. Eight chats of 32K tokens each write **1,340 tokens/s of code** together, or 995 of prose. A next turn with 1,024 new tokens begins to answer after **0.33 seconds**. [Every figure](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/blob/main/docs/deepseek-bench.md).
 
-Conditions: twelve V100-SXM2 32 GB, 29 December 2026, over HTTP. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, prompts the server has never seen, 1,024 output tokens. Each figure is the middle of two runs, the next turn of eight.
+Conditions: twelve V100-SXM2 32 GB, 1 January 2027, over HTTP. Eight cards at 185 W and four at 200 W. Memory at 1,053 MHz on eight and 877.5 MHz on four. Greedy, thinking off, prompts the server has never seen, 1,024 output tokens. Each figure is the middle of two runs, the next turn of eight.
 
 **One chat:**
 
 | Prompt | Reads, tok/s | Writes code, tok/s | Writes prose, tok/s | First word after |
 |---|---:|---:|---:|---:|
-| 1K | 3,704 | 428 | 198 | 0.28 s |
-| 8K | 8,649 | 446 | 216 | 0.95 s |
-| 32K | 12,963 | 405 | 217 | 2.53 s |
-| 64K | 14,502 | 418 | 207 | 4.52 s |
-| 128K | 15,239 | 360 | 213 | 8.60 s |
-| 256K | 15,227 | 387 | 208 | 17.2 s |
+| 1K | 3,886 | 445 | 208 | 0.26 s |
+| 8K | 9,062 | 467 | 226 | 0.90 s |
+| 32K | 13,950 | 421 | 227 | 2.35 s |
+| 64K | 15,653 | 433 | 216 | 4.19 s |
+| 128K | 16,474 | 373 | 222 | 7.96 s |
+| 256K | 16,336 | 399 | 215 | 16.0 s |
 
 **Several chats at once, 128K tokens each:**
 
 | Chats | Code, together, tok/s | Prose, together, tok/s | Reads, tok/s | Last first word |
 |---|---:|---:|---:|---:|
-| 2 | 692 | 429 | 15,196 | 17.2 s |
-| 3 | 916 | 561 | 15,214 | 25.8 s |
-| 4 | 914 | 561 | 15,201 | 34.5 s |
+| 2 | 719 | 448 | 16,415 | 16.0 s |
+| 3 | 967 | 608 | 16,412 | 24.0 s |
+| 4 | 967 | 609 | 16,387 | 32.0 s |
 
 ## Quality
 
