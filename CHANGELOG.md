@@ -2,7 +2,7 @@
 
 ## 2027-01-01: this repository holds our own build only
 
-The package of December 28, 2026, on which this build ran before our engine, left the main branch. [Its last state](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4/tree/17f5e027f460a7cef1cd5724d9f847789846ed95), with [its own changelog](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4/blob/17f5e027f460a7cef1cd5724d9f847789846ed95/CHANGELOG.md) back to November 16. `run.sh` starts the build from here. The front page is shorter; the details are in [docs/details.md](docs/details.md).
+The package of December 28, 2026, on which this build ran before our engine, left the main branch. [Its last state](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4/tree/17f5e027f460a7cef1cd5724d9f847789846ed95), with [its own changelog](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-V-12-DeepSeek-V4.1-Flash-1214-NVFP4-12x32GB-PP3xTP4/blob/17f5e027f460a7cef1cd5724d9f847789846ed95/CHANGELOG.md) back to November 16. `run.sh` starts the build from here; it fetches version [5.1.1](https://github.com/ProprietaryLegal/V100-MegaSpeed-Honeypot-Engine/releases/tag/v5.1.1) of the engine, whose program is the one of 5.1. The front page is shorter; the details are in [docs/details.md](docs/details.md).
 
 ## 2027-01-01: version 5.1 of the engine: faster reading, faster writing, several people at once
 
